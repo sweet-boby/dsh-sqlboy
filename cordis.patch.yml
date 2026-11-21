@@ -1,0 +1,13 @@
+# Insert this dual-face plugin into a DSH web profile roster.
+# The single row loads the Host half (lib/index.js); the client-modules service
+# picks up `dsh.client` from the same package and serves lib/client.js to the browser.
+- insert:
+    - id: sql-boy
+      name: 'dsh-sqlboy'
+      config:
+        # MCP server namespace as declared by the mcp-client row in the same profile.
+        serverName: dbx
+        # Rows requested from the database per run (DBX clamps to 1000).
+        maxRows: 100
+        # Only let read statements reach the database.
+        readOnly: true

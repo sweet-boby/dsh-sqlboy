@@ -1,0 +1,83 @@
+/**
+ * Browser-side client for the Host routes. One module owns the fetch calls,
+ * the token header, and the loading of bootstrap facts, so the card code never
+ * touches the wire shape itself.
+ *
+ * @module dsh-sqlboy/client/api
+ */
+
+import {
+  CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, TOKEN_HEADER,
+} from '../wire.js'
+import type {
+  ConnectionsPayload, DatabasesPayload, ExecutePayload, ExecuteRequestBody, RunnerConfig,
+} from '../wire.js'
+
+/** Cached bootstrap facts for this page; a reload re-reads the token. */
+let cached: Promise<RunnerConfig> | null = null
+
+/**
+ * Fetch bootstrap facts once per page.
+ * @returns the runner configuration.
+ * @throws Error when the Host half is not installed or not loaded.
+ */
+export function runnerConfig(): Promise<RunnerConfig> {
+  cached ??= fetch(CONFIG_PATH, { credentials: 'same-origin', headers: { accept: 'application/json' } })
+    .then(async response => {
+      if (!response.ok) throw new Error('dsh-sqlboy: config request failed with ' + String(response.status))
+      return await response.json() as RunnerConfig
+    })
+    .catch(error => {
+      // A failed read must not poison the page: the next card retries.
+      cached = null
+      throw error
+    })
+  return cached
+}
+
+/** Attach the per-boot token to a request. */
+async function authorizedHeaders(): Promise<Record<string, string>> {
+  const config = await runnerConfig()
+  return { [TOKEN_HEADER]: config.token, accept: 'application/json' }
+}
+
+/**
+ * List connections.
+ * @returns the connections payload.
+ */
+export async function listConnections(): Promise<ConnectionsPayload> {
+  const response = await fetch(CONNECTIONS_PATH, {
+    credentials: 'same-origin',
+    headers: await authorizedHeaders(),
+  })
+  return await response.json() as ConnectionsPayload
+}
+
+/**
+ * List databases on one connection.
+ * @param connectionId - connection to inspect.
+ * @returns the databases payload.
+ */
+export async function listDatabases(connectionId: string): Promise<DatabasesPayload> {
+  const url = DATABASES_PATH + '?connectionId=' + encodeURIComponent(connectionId)
+  const response = await fetch(url, { credentials: 'same-origin', headers: await authorizedHeaders() })
+  return await response.json() as DatabasesPayload
+}
+
+/**
+ * Run one SQL block.
+ * @param body - SQL, target, and row ceiling.
+ * @param signal - cancellation when the card is disposed or the run is cancelled.
+ * @returns the execution payload.
+ */
+export async function executeSql(body: ExecuteRequestBody, signal: AbortSignal): Promise<ExecutePayload> {
+  const headers = { ...await authorizedHeaders(), 'content-type': 'application/json' }
+  const response = await fetch(EXECUTE_PATH, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers,
+    body: JSON.stringify(body),
+    signal,
+  })
+  return await response.json() as ExecutePayload
+}

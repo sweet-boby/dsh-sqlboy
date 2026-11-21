@@ -1,0 +1,78 @@
+/**
+ * Host half of dsh-sqlboy: wires the use cases and the DBX gateway onto four
+ * HTTP routes of the DSH web server. The browser half (lib/client.js) calls
+ * those routes from the conversation.
+ *
+ * Layering: this file is composition only. Domain rules live in ./domain, the
+ * use cases in ./application, and every cordis/HTTP/MCP detail in
+ * ./infrastructure.
+ *
+ * @module dsh-sqlboy
+ */
+
+import { randomUUID } from 'node:crypto'
+import { ExecuteSql } from './application/execute-sql.js'
+import { ListTargets } from './application/list-targets.js'
+import { resolveConfig, MAX_ROWS_CEILING } from './config.js'
+import { createToolInvoker } from './infrastructure/cordis/tool-invoker.js'
+import { DbxSqlGateway } from './infrastructure/dbx/dbx-sql-gateway.js'
+import { registerRoutes } from './infrastructure/http/routes.js'
+import type { RouteServer } from './infrastructure/http/routes.js'
+import type { RunnerConfig } from './wire.js'
+
+/** Cordis plugin name used by loader diagnostics. */
+export const name = 'dsh-sqlboy'
+
+/** The Host services this plugin needs. */
+export const inject = ['webServer']
+
+/** The slice of the cordis context this plugin uses. */
+export interface SqlBoyContext {
+  /** The DSH web server (service key 'webServer'). */
+  readonly webServer: RouteServer
+  /**
+   * Resolve a service; used for the lazily loaded tool registry.
+   * @param service - cordis service key.
+   * @returns the service, or undefined when it is not loaded.
+   */
+  get(service: string): unknown
+  /**
+   * Tie a registration to this fiber's lifetime.
+   * @param register - runs once, returns its disposer.
+   * @param label - diagnostic label for the effect.
+   */
+  effect(register: () => (() => void) | undefined, label: string): void
+}
+
+/**
+ * Load the plugin.
+ * @param ctx - cordis context with the web server.
+ * @param config - raw plugin config from the profile patch.
+ */
+export function apply(ctx: SqlBoyContext, config?: unknown): void {
+  const resolved = resolveConfig(config)
+  const invoker = createToolInvoker(ctx)
+  const gateway = new DbxSqlGateway({ invoker, serverName: resolved.serverName })
+  const executeSql = new ExecuteSql(gateway, {
+    readOnly: resolved.readOnly,
+    maxRows: resolved.maxRows,
+    maxRowsCeiling: MAX_ROWS_CEILING,
+    maxStatements: resolved.maxStatements,
+  })
+  const listTargets = new ListTargets(gateway)
+  const runnerConfig: RunnerConfig = {
+    // A fresh token per boot keeps a stale page from driving a restarted host.
+    token: randomUUID(),
+    serverName: resolved.serverName,
+    readOnly: resolved.readOnly,
+    maxRows: resolved.maxRows,
+    maxRowsCeiling: MAX_ROWS_CEILING,
+    maxStatements: resolved.maxStatements,
+    defaultConnectionId: resolved.defaultConnectionId,
+    defaultDatabase: resolved.defaultDatabase,
+  }
+  ctx.effect(
+    () => registerRoutes({ server: ctx.webServer, executeSql, listTargets, config: runnerConfig }),
+    'dsh-sqlboy: HTTP routes',
+  )
+}

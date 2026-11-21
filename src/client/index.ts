@@ -1,0 +1,227 @@
+/**
+ * Browser half: watches the conversation for SQL code cards and attaches a
+ * runner under each one.
+ *
+ * The Host owns the code block and keeps rendering it; this half only adds a
+ * sibling element after it, and re-attaches if a re-render replaces that
+ * block. Nothing writes back into the message.
+ *
+ * @module dsh-sqlboy/client
+ */
+
+import type { ConnectionsPayload, RunnerConfig } from '../wire.js'
+import { listConnections, runnerConfig } from './api.js'
+import { SqlCard } from './card.js'
+import { CARD_SELECTOR, readFence } from './detect.js'
+import { dictionaryFor } from './i18n.js'
+import { installStyles } from './styles.js'
+
+/** No Host services are required by the browser half. */
+export const inject: string[] = []
+
+/** Quiet period before a still-streaming code block gets a runner. */
+const SETTLE_MS = 350
+
+/** The locale registry the DSH client publishes. */
+interface LocaleRuntime {
+  /**
+   * Current locale state.
+   * @returns the snapshot whose 'active' field names the language.
+   */
+  getLocale(): { readonly active: string }
+  /**
+   * Watch for locale switches.
+   * @param listener - called on every snapshot change.
+   * @returns unsubscribe.
+   */
+  subscribe(listener: () => void): () => void
+}
+
+/** The slice of the client cordis context this plugin uses. */
+export interface ClientContext {
+  /**
+   * Resolve a service.
+   * @param service - cordis service key.
+   * @returns the service, or undefined.
+   */
+  get?: (service: string) => unknown
+  /**
+   * Run a registration once the named services are available.
+   * @param services - required service keys.
+   * @param register - receives the child context.
+   */
+  inject?: (services: string[], register: (child: ClientContext) => void) => void
+  /**
+   * Tie a registration to the plugin fiber's lifetime.
+   * @param register - runs once, returns its cleanup.
+   * @param label - diagnostic label for the effect.
+   */
+  effect?: (register: () => (() => void) | undefined, label: string) => void
+}
+
+/**
+ * Load the browser half.
+ * @param ctx - client cordis context.
+ */
+export function apply(ctx: ClientContext): void {
+  if (typeof document === 'undefined') return
+  let stop: (() => void) | null = null
+  let unsubscribe: (() => void) | null = null
+
+  /** (Re)start the runner for one locale. */
+  const start = (locale: LocaleRuntime | null): void => {
+    stop?.()
+    unsubscribe?.()
+    unsubscribe = null
+    const language = locale === null ? navigator.language || 'en' : locale.getLocale().active
+    stop = mountRunner(language)
+    if (locale !== null) {
+      // A switch swaps every sentence the card shows, so rebuild the cards.
+      unsubscribe = locale.subscribe(() => { start(locale) })
+    }
+  }
+
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['locale'], child => { start((child.get?.('locale') ?? null) as LocaleRuntime | null) })
+  } else {
+    start(null)
+  }
+  ctx.effect?.(() => () => {
+    unsubscribe?.()
+    stop?.()
+  }, 'dsh-sqlboy: conversation cards')
+}
+
+/**
+ * Attach a runner under every SQL code card, and keep doing so.
+ * @param language - BCP 47 locale id the copy follows.
+ * @returns the cleanup for this mount.
+ */
+function mountRunner(language: string): () => void {
+  const dictionary = dictionaryFor(language)
+  const copy = { dictionary }
+  const removeStyles = installStyles()
+  const cards = new Map<HTMLElement, SqlCard>()
+  const timers = new Map<HTMLElement, number>()
+  let configRequest: Promise<RunnerConfig> | null = null
+  let connectionsRequest: Promise<ConnectionsPayload> | null = null
+  let disabled = false
+  let pending = new Set<HTMLElement>()
+
+  /** Bootstrap facts, or null when the Host half is not installed. */
+  const ensureConfig = async (): Promise<RunnerConfig | null> => {
+    configRequest ??= runnerConfig()
+    try {
+      return await configRequest
+    } catch {
+      configRequest = null
+      return null
+    }
+  }
+
+  /** Connections for every card on this page, fetched once. */
+  const connections = async (): Promise<ConnectionsPayload> => {
+    connectionsRequest ??= listConnections().catch((error: unknown) => {
+      connectionsRequest = null
+      return {
+        ok: false as const,
+        failure: {
+          code: 'tool-unavailable' as const,
+          detail: error instanceof Error ? error.message : String(error),
+        },
+      }
+    })
+    return await connectionsRequest
+  }
+
+  /** Attach or refresh one card. */
+  const consider = (card: HTMLElement): void => {
+    if (disabled || !card.isConnected) return
+    const fence = readFence(card)
+    const existing = cards.get(card)
+    if (existing !== undefined) {
+      if (fence !== null) existing.update(fence)
+      return
+    }
+    if (fence === null) return
+    const previous = timers.get(card)
+    if (previous !== undefined) window.clearTimeout(previous)
+    const timer = window.setTimeout(() => {
+      timers.delete(card)
+      void attach(card)
+    }, SETTLE_MS)
+    timers.set(card, timer)
+  }
+
+  /** Create the card once the block has settled. */
+  const attach = async (card: HTMLElement): Promise<void> => {
+    if (disabled || cards.has(card) || !card.isConnected) return
+    const config = await ensureConfig()
+    if (config === null) {
+      disabled = true
+      return
+    }
+    const fence = readFence(card)
+    if (fence === null || !card.isConnected) return
+    const instance = new SqlCard(fence, { copy, config, connections })
+    cards.set(card, instance)
+    fence.card.insertAdjacentElement('afterend', instance.root)
+  }
+
+  /** Drop runners whose code block was replaced by the Host. */
+  const sweep = (): void => {
+    for (const [card, instance] of cards) {
+      if (card.isConnected) continue
+      instance.dispose()
+      cards.delete(card)
+    }
+    for (const [card, timer] of timers) {
+      if (card.isConnected) continue
+      window.clearTimeout(timer)
+      timers.delete(card)
+    }
+  }
+
+  /** Process the cards touched since the last flush. */
+  const flush = (): void => {
+    const queued = pending
+    pending = new Set()
+    for (const card of queued) consider(card)
+    sweep()
+  }
+
+  /** Collect the card a node belongs to, when it belongs to one. */
+  const ownerCard = (node: Node | null): HTMLElement | null => {
+    const element = node instanceof Element ? node : node?.parentElement ?? null
+    if (element === null) return null
+    return element.closest<HTMLElement>(CARD_SELECTOR)
+  }
+
+  const observer = new MutationObserver(records => {
+    for (const record of records) {
+      const owner = ownerCard(record.target)
+      if (owner !== null) pending.add(owner)
+      if (record.type !== 'childList') continue
+      for (const node of Array.from(record.addedNodes)) {
+        if (!(node instanceof Element)) continue
+        const direct = node.closest<HTMLElement>(CARD_SELECTOR)
+        if (direct !== null) pending.add(direct)
+        for (const inner of Array.from(node.querySelectorAll<HTMLElement>(CARD_SELECTOR))) pending.add(inner)
+      }
+    }
+    if (pending.size > 0) window.requestAnimationFrame(flush)
+  })
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+
+  for (const card of Array.from(document.querySelectorAll<HTMLElement>(CARD_SELECTOR))) pending.add(card)
+  flush()
+
+  return () => {
+    observer.disconnect()
+    for (const timer of timers.values()) window.clearTimeout(timer)
+    timers.clear()
+    for (const instance of cards.values()) instance.dispose()
+    cards.clear()
+    removeStyles()
+  }
+}

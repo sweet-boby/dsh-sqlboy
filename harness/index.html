@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>dsh-sqlboy · harness</title>
+<style>
+  :root { color-scheme: light; }
+  body {
+    --dsw-alias-label-primary: #1b1b1f; --dsw-alias-label-secondary: #4a4d57;
+    --dsw-alias-label-tertiary: #80848e; --dsw-alias-border-l2: rgba(20, 22, 30, .12);
+    --dsw-alias-border-l3: rgba(20, 22, 30, .22); --dsw-alias-bg-layer-1: #f6f7f9;
+    --dsw-alias-bg-layer-2: #eef0f4; --dsw-alias-bg-overlay: #fff; --dsw-alias-brand-primary: #4d6bfe;
+    margin: 0; padding: 28px 32px 60px; background: #fff; color: var(--dsw-alias-label-primary);
+    font-family: -apple-system, "PingFang SC", system-ui, sans-serif; font-size: 14px;
+  }
+  .turn { max-width: 860px; }
+  .who { font-size: 12px; color: var(--dsw-alias-label-tertiary); margin-bottom: 6px; }
+  p { margin: 0 0 12px; line-height: 1.65; }
+  .md-code-block {
+    border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; overflow: hidden;
+    margin: 0 0 10px; background: var(--dsw-alias-bg-layer-1);
+  }
+  .md-code-block .banner {
+    display: flex; justify-content: space-between; align-items: center; padding: 5px 10px;
+    border-bottom: 1px solid var(--dsw-alias-border-l2); font-size: 12px; color: var(--dsw-alias-label-tertiary);
+  }
+  .md-code-block pre { margin: 0; padding: 10px 12px; overflow: auto; font-size: 12.5px; line-height: 1.6;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .spacer { height: 26px; }
+</style>
+</head>
+<body>
+<div class="turn">
+  <div class="who">DeepSeek</div>
+  <p>先按最近 7 天的支付时间排一下，把金额大于 100 的订单捞出来：</p>
+
+  <!-- Card 1: a SQL fence that succeeds -->
+  <div class="md-code-block" id="card-ok">
+    <div data-code-block-banner><span>sql</span><span>复制</span></div>
+    <div data-code-block-content><pre><code>SELECT o.order_id,
+       c.nickname AS customer,
+       o.amount,
+       o.paid,
+       o.created_at,
+       o.note
+FROM orders o
+JOIN customers c ON c.id = o.customer_id
+WHERE o.amount &gt; 100
+ORDER BY o.created_at DESC
+LIMIT 50;</code></pre></div>
+  </div>
+
+  <div class="spacer"></div>
+  <p>如果连接不在白名单里，执行会直接报错，卡片会把错误原文带出来：</p>
+
+  <!-- Card 2: a SQL fence whose run fails at the connection -->
+  <div class="md-code-block" id="card-fail">
+    <div data-code-block-banner><span>mysql</span><span>复制</span></div>
+    <div data-code-block-content><pre><code>-- FAIL 触发错误分支
+SELECT COUNT(*) AS total FROM orders;</code></pre></div>
+  </div>
+
+  <div class="spacer"></div>
+
+  <!-- Card 3: not SQL, must stay untouched -->
+  <div class="md-code-block" id="card-other">
+    <div data-code-block-banner><span>python</span><span>复制</span></div>
+    <div data-code-block-content><pre><code>def fetch():
+    return db.query("SELECT 1")</code></pre></div>
+  </div>
+</div>
+
+<script>
+  window.__ModuleLoader__ = {
+    load(registration) { window.__REG__ = registration },
+  }
+
+  const CONFIG = {
+    token: 'harness', serverName: 'dbx', readOnly: true, maxRows: 100, maxRowsCeiling: 1000,
+    defaultConnectionId: 'c-dev', defaultDatabase: null,
+  }
+
+  const CONNECTIONS = {
+    ok: true,
+    targets: [
+      { id: 'c-dev', name: '开发库', type: 'mysql', host: 'rm-uf6j518lfti4m0vfono.mysql.rds.aliyuncs.com', port: '3306', database: null },
+      { id: 'c-test', name: '测试库', type: 'mysql', host: 'rm-uf6q11rs8xp84t5dcdo.mysql.rds.aliyuncs.com', port: '3306', database: null },
+      { id: 'c-adb', name: 'adb', type: 'mysql', host: 'am-uf60y11x953kc2qo5167320o.ads.aliyuncs.com', port: '3306', database: null },
+    ],
+  }
+
+  const ROWS = [
+    ['SO20261121001', '林小满', '328.00', '1', '2026-11-21 09:12:44', null],
+    ['SO20261121002', '周衡', '1299.00', '0', '2026-11-21 08:41:02', '待财务复核'],
+    ['SO20261121003', 'Ada Chen', '156.50', '1', '2026-11-21 08:03:19', '客户备注：工作日 18 点后配送，周末不配送，节假日顺延到下一个工作日，并且需要提前电话联系收件人确认地址是否变更'],
+    ['SO20261120098', '王砚', '420.00', '1', '2026-11-20 22:57:31', '发票已开'],
+    ['SO20261120097', '陈默', '88.00', '1', '2026-11-20 22:11:08', null],
+    ['SO20261120096', 'Nina Zhou', '205.00', '1', '2026-11-20 21:35:52', '改址'],
+    ['SO20261120095', '赵一鸣', '660.00', '0', '2026-11-20 20:04:10', null],
+    ['SO20261120094', '李澜', '132.40', '1', '2026-11-20 19:48:37', '加急'],
+  ]
+
+  const SUCCESS = {
+    ok: true,
+    result: {
+      columns: ['order_id', 'customer', 'amount', 'paid', 'created_at', 'note'],
+      rows: ROWS.map(row => row.map(text => ({ text: text === null ? 'NULL' : text, isNull: text === null }))),
+      rowCount: ROWS.length,
+      affectedRows: null,
+      truncated: false,
+      messages: [],
+      elapsedMs: 34,
+    },
+  }
+
+  const FAILURE = {
+    ok: false,
+    failure: { code: 'gateway-error', message: 'MySQL connection failed: Input/output error: connection closed' },
+  }
+
+  window.fetch = async (url, init) => {
+    const path = String(url).split('?')[0]
+    const body = () => JSON.parse(init && init.body ? init.body : '{}')
+    const reply = payload => ({ ok: true, status: 200, json: async () => payload })
+    if (path.endsWith('/config.json')) return reply(CONFIG)
+    if (path.endsWith('/connections')) return reply(CONNECTIONS)
+    if (path.endsWith('/databases')) return reply({ ok: true, databases: ['order_center', 'user_center', 'report_dw'] })
+    if (path.endsWith('/execute')) {
+      return reply(body().sql.includes('-- FAIL') ? FAILURE : SUCCESS)
+    }
+    return reply({})
+  }
+</script>
+<script src="../lib/client.js"></script>
+<script>
+  const registration = window.__REG__
+  if (!registration) throw new Error('client bundle did not register')
+  const exports = registration.factory(() => { throw new Error('no requires expected') })
+  exports.apply({})
+  // Settle long enough for the 350ms fence timer, then run the first card.
+  setTimeout(() => {
+    document.querySelector('#card-ok + .dsb-root .dsb-run').click()
+    document.querySelector('#card-fail + .dsb-root .dsb-run').click()
+  }, 600)
+</script>
+</body>
+</html>

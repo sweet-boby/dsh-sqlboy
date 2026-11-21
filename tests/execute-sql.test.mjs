@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { ExecuteSql } from '../lib/application/execute-sql.js'
+import { GatewayError } from '../lib/application/ports.js'
+
+const POLICY = { readOnly: true, maxRows: 100, maxRowsCeiling: 1000, maxStatements: 1 }
+
+/** A gateway that records what it was asked and answers with one row. */
+function fakeGateway(overrides = {}) {
+  const calls = []
+  return {
+    calls,
+    async execute(command) {
+      calls.push(command)
+      if (overrides.fail === true) throw new GatewayError('gateway-error', 'boom')
+      return {
+        columns: ['a'], rows: [[{ text: '1', isNull: false }]], rowCount: 1,
+        affectedRows: null, truncated: false, messages: [],
+      }
+    },
+    async listConnections() { return [] },
+    async listDatabases() { return [] },
+  }
+}
+
+test('runs a read statement and stamps elapsed time', async () => {
+  const gateway = fakeGateway()
+  const outcome = await new ExecuteSql(gateway, POLICY).run(
+    { sql: 'SELECT 1', connectionId: 'c1', database: null, maxRows: null }, new AbortController().signal,
+  )
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.result.rowCount, 1)
+  assert.equal(typeof outcome.result.elapsedMs, 'number')
+  assert.equal(gateway.calls[0].maxRows, 100)
+  assert.equal(gateway.calls[0].database, null)
+})
+
+test('refuses writes and DDL under readOnly', async () => {
+  const gateway = fakeGateway()
+  const run = new ExecuteSql(gateway, POLICY)
+  for (const sql of ['DELETE FROM t', 'DROP TABLE t', 'SET autocommit = 0']) {
+    const outcome = await run.run({ sql, connectionId: 'c1', database: null, maxRows: null }, new AbortController().signal)
+    assert.equal(outcome.ok, false)
+    assert.equal(outcome.failure.code, 'read-only-blocked')
+  }
+  assert.equal(gateway.calls.length, 0)
+})
+
+test('refuses an empty block and a statement batch', async () => {
+  const gateway = fakeGateway()
+  const run = new ExecuteSql(gateway, POLICY)
+  const empty = await run.run({ sql: '   ', connectionId: 'c1', database: null, maxRows: null }, new AbortController().signal)
+  assert.equal(empty.ok, false)
+  assert.equal(empty.failure.code, 'empty-sql')
+  const batch = await run.run(
+    { sql: 'SELECT 1; SELECT 2', connectionId: 'c1', database: null, maxRows: null }, new AbortController().signal,
+  )
+  assert.equal(batch.ok, false)
+  assert.equal(batch.failure.code, 'too-many-statements')
+})
+
+test('clamps the requested row ceiling', async () => {
+  const gateway = fakeGateway()
+  const run = new ExecuteSql(gateway, POLICY)
+  await run.run({ sql: 'SELECT 1', connectionId: 'c1', database: null, maxRows: 50_000 }, new AbortController().signal)
+  assert.equal(gateway.calls[0].maxRows, 1000)
+  await run.run({ sql: 'SELECT 1', connectionId: 'c1', database: null, maxRows: 0 }, new AbortController().signal)
+  assert.equal(gateway.calls[1].maxRows, 1)
+})
+
+test('maps a gateway failure onto a classified outcome', async () => {
+  const outcome = await new ExecuteSql(fakeGateway({ fail: true }), POLICY).run(
+    { sql: 'SELECT 1', connectionId: 'c1', database: null, maxRows: null }, new AbortController().signal,
+  )
+  assert.equal(outcome.ok, false)
+  assert.equal(outcome.failure.code, 'gateway-error')
+  assert.equal(outcome.failure.detail, 'boom')
+})
