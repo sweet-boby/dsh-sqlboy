@@ -83,6 +83,20 @@ DBX MCP 的工具全部返回 Markdown 文本（`crates/dbx-mcp/src/server.rs` �
   没有 token 直接 403（已验证）。
 - 仍然建议只在本机 loopback 使用：能打开这个 Web UI 的人就能跑 SELECT。
 
+## 文案与语言（Host 不发句子）
+
+失败的响应体只有两样东西：`code` 和 `detail`。
+
+- `code` 是枚举（`read-only-blocked` / `too-many-statements` / `unauthorized` …），界面负责把它翻成中文或英文；
+- `detail` **只放从外部原样拿到的文本**（数据库驱动报错、工具名），Host 从不自己拼句子。
+
+所以上面截图里 "数据库返回错误: MySQL connection failed…" 的后半句仍是英文 —— 那是 DBX 驱动的原文，
+照原样透出比编一句中文更有用。
+
+语言来源是 DSH 客户端自己的 locale 服务（`client/index.ts` 用 `ctx.inject(['locale'], …)` 读
+`locale.getLocale().active`，并订阅切换事件重建卡片），**不是** `document.documentElement.lang`
+—— 后者在 Web 壳里恒为 dist 的默认值，跟着它读会永远得到英文。没有 locale 服务时退回 `navigator.language`。
+
 ## 安装
 
 ```sh
@@ -119,6 +133,15 @@ npm install          # esbuild + typescript
 npm run build        # lib/index.js（Host，逐文件 ESM）+ lib/client.js（浏览器，ModuleLoader 包装）
 npm test             # node --test：分类、Markdown 解析、用例策略，18 个用例
 npm run check        # tsc --noEmit
+npm run lint         # eslint（flat config：类型 import、no-any、行尾、禁 as unknown）
+npm run verify       # check + lint + test，提交前跑这个
+```
+
+仓库用 git 管理，`lib/` 是构建产物不入库：
+
+```sh
+git log --oneline    # 提交历史
+npm run build        # 改完源码重新构建（profile 是 link: 安装，构建即生效，Host 需重启）
 ```
 
 浏览器界面可以不启动 DSH 单独看：`harness/index.html` 用桩 `fetch` 喂真实结构的数据，
@@ -134,7 +157,9 @@ npm run check        # tsc --noEmit
 - 只读闸门在用例层拦住 `DELETE`，未触发工具调用；
 - 无 token 的 POST 返回 403；
 - 浏览器 bundle 进入 boot manifest（`plugins/??dsh-sqlboy/client.js`）并能被 Host 正常吐出；
-- 客户端在真实宿主 DOM 契约下渲染、成功/失败两种状态（`harness/harness.png`）。
+- 客户端在真实宿主 DOM 契约下渲染、成功/失败两种状态、中文文案（`harness/harness.png`）；
+- 失败响应已无英文散文：`{"code":"read-only-blocked","detail":""}`、`{"code":"unauthorized","detail":""}`；
+- 改名后 `/dsh-sqlboy/*` 生效、旧 `/dsh-sql-runner/*` 返回 404、boot manifest 里是 `dsh-sqlboy/client.js`。
 
 未验证：
 

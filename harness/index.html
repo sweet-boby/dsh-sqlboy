@@ -77,7 +77,7 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
 
   const CONFIG = {
     token: 'harness', serverName: 'dbx', readOnly: true, maxRows: 100, maxRowsCeiling: 1000,
-    defaultConnectionId: 'c-dev', defaultDatabase: null,
+    maxStatements: 1, defaultConnectionId: 'c-dev', defaultDatabase: null,
   }
 
   const CONNECTIONS = {
@@ -115,7 +115,7 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
 
   const FAILURE = {
     ok: false,
-    failure: { code: 'gateway-error', message: 'MySQL connection failed: Input/output error: connection closed' },
+    failure: { code: 'gateway-error', detail: 'MySQL connection failed: Input/output error: connection closed' },
   }
 
   window.fetch = async (url, init) => {
@@ -136,7 +136,13 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
   const registration = window.__REG__
   if (!registration) throw new Error('client bundle did not register')
   const exports = registration.factory(() => { throw new Error('no requires expected') })
-  exports.apply({})
+  // Exercise the real path: the Host reaches the copy through the client locale
+  // service, so the harness provides that service instead of a static lang tag.
+  const localeRuntime = {
+    getLocale: () => ({ active: 'zh' }),
+    subscribe: () => () => {},
+  }
+  exports.apply({ inject: (services, register) => register({ get: () => localeRuntime }) })
   // Settle long enough for the 350ms fence timer, then run the first card.
   setTimeout(() => {
     document.querySelector('#card-ok + .dsb-root .dsb-run').click()
