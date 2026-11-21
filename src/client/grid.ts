@@ -1,6 +1,11 @@
 /**
- * Result presentation for one run: a table with sticky, annotated headers and a
- * cell inspector, a JSON view, and a text view, plus copy formats.
+ * Result presentation for one run: a grid with annotated headers, a cell
+ * inspector, a JSON view, and a text view, plus copy formats.
+ *
+ * The grid is built from divs with explicit column widths rather than a table.
+ * A table decides its own column widths, which is what makes a wide result
+ * stretch every column instead of scrolling; DBX draws its grid the same way,
+ * one row of cells at a time, and the widths stay where the reader put them.
  *
  * Only the parsed {@link ResultSet} reaches this module; nothing here knows that
  * rows travelled as Markdown. Catalog entries arrive separately and are matched
@@ -12,11 +17,12 @@
  * @module dsh-sqlboy/client/grid
  */
 
+import { fitColumnWidth, isNumericType, looksNumeric } from '../domain/column-fit.js'
 import type { ColumnMeta } from '../domain/column-meta.js'
 import type { ResultCell, ResultSet } from '../domain/result-set.js'
 import { formatJson, formatMarkdown, formatTsv, formatValues } from './format.js'
-import { buildColumnMenu, buildHeaderCell } from './grid-header.js'
-import type { HeaderCellDeps } from './grid-header.js'
+import { applyWidth, buildColumnMenu, buildHeaderCell } from './grid-header.js'
+import type { HeaderDeps } from './grid-header.js'
 import { applyView, GridView } from './grid-view.js'
 import type { SortDirection } from './grid-view.js'
 import { fill, type CopyKey } from './i18n.js'
@@ -33,8 +39,28 @@ export interface GridCopy {
   readonly dictionary: Record<CopyKey, string>
 }
 
-/** Column types that are worth right-aligning. */
-const NUMERIC_TYPE = /^(?:tiny|small|medium|big)?int|^decimal|^numeric|^float|^double|^real|^year/u
+/** Font the grid cells use, mirrored for measuring. */
+const CELL_FONT = '12px ui-monospace, SFMono-Regular, Menlo, monospace'
+
+/** Rows sampled when sizing a column. */
+const SAMPLE_ROWS = 40
+
+/** One canvas context reused for measuring: cheap and layout-free. */
+let measureContext: CanvasRenderingContext2D | null = null
+
+/**
+ * Pixel width of one string in the grid's font.
+ * @param text - text to measure.
+ * @returns the width in pixels.
+ */
+function measure(text: string): number {
+  if (measureContext === null) {
+    measureContext = document.createElement('canvas').getContext('2d')
+    if (measureContext !== null) measureContext.font = CELL_FONT
+  }
+  if (measureContext === null) return text.length * 7
+  return measureContext.measureText(text).width
+}
 
 /** The result panel under one SQL card. */
 export class ResultPanel {
@@ -54,8 +80,10 @@ export class ResultPanel {
   private readonly widths = new Map<number, number>()
   private result: ResultSet | null = null
   private catalog: readonly ColumnMeta[] = []
+  private catalogFailure = ''
   private viewName: ResultView = 'table'
   private infoLines = true
+  private selected: HTMLElement | null = null
 
   /**
    * @param copy - active dictionary.
@@ -71,6 +99,7 @@ export class ResultPanel {
     head.className = 'dsb-head'
     this.headline = document.createElement('strong')
     this.meta = document.createElement('span')
+    this.meta.className = 'dsb-metatext'
     this.tabs = document.createElement('div')
     this.tabs.className = 'dsb-tabs'
     this.tabs.setAttribute('role', 'group')
@@ -98,6 +127,7 @@ export class ResultPanel {
     this.infoButton.addEventListener('click', () => {
       this.infoLines = !this.infoLines
       this.infoButton.setAttribute('aria-pressed', String(this.infoLines))
+      this.widths.clear()
       this.renderBody()
     })
 
@@ -146,8 +176,9 @@ export class ResultPanel {
     this.result = result
     this.view.reset()
     this.widths.clear()
+    this.selected = null
     this.element.hidden = false
-    this.notice.hidden = true
+    this.element.dataset.state = 'ok'
     const d = this.copy.dictionary
     this.headline.textContent = result.columns.length === 0
       ? d.emptyResult
@@ -156,8 +187,6 @@ export class ResultPanel {
     if (result.affectedRows !== null) parts.push(String(result.affectedRows) + ' ' + d.affected)
     parts.push(d.elapsed + ' ' + String(result.elapsedMs) + ' ms')
     this.meta.textContent = parts.join(' · ')
-    this.element.dataset.state = 'ok'
-    this.renderNotices(result)
     this.renderBody()
   }
 
@@ -167,13 +196,28 @@ export class ResultPanel {
    */
   setColumnMeta(columns: readonly ColumnMeta[]): void {
     this.catalog = columns
+    this.catalogFailure = ''
     this.infoButton.hidden = columns.length === 0
+    this.widths.clear()
     if (this.viewName === 'table') this.renderBody()
+  }
+
+  /**
+   * Report that the catalog could not be read, so plain headers are explained
+   * rather than silently degraded.
+   * @param detail - the status or message the request failed with.
+   */
+  setColumnMetaFailure(detail: string): void {
+    this.catalog = []
+    this.catalogFailure = detail
+    this.infoButton.hidden = true
+    this.renderBody()
   }
 
   /** Forget the catalog entries, for example when a run failed. */
   clearColumnMeta(): void {
     this.catalog = []
+    this.catalogFailure = ''
     this.infoButton.hidden = true
   }
 
@@ -232,8 +276,8 @@ export class ResultPanel {
 
   /**
    * Report everything that limits this result, in one place: the row ceiling,
-   * rows the transport could not keep square, cells it cut, server messages, and
-   * what the reader changed about the view.
+   * rows the transport could not keep square, cells it cut, server messages, the
+   * catalog, and what the reader changed about the view.
    * @param result - the result just shown.
    */
   private renderNotices(result: ResultSet): void {
@@ -242,6 +286,7 @@ export class ResultPanel {
     if (result.truncated) notes.push(strong(d.truncated))
     if (result.ragged) notes.push(plain(d.raggedRows))
     if (result.truncatedCells > 0) notes.push(plain(fill(d.truncatedCells, { count: String(result.truncatedCells) })))
+    if (this.catalogFailure.length > 0) notes.push(plain(fill(d.catalogFailed, { reason: this.catalogFailure })))
     if (result.messages.length > 0) notes.push(plain(d.serverMessages + ': ' + result.messages.join(' · ')))
     const state = this.view.current
     if (state.filter !== null) {
@@ -274,18 +319,18 @@ export class ResultPanel {
   /** Draw the active view. */
   private renderBody(): void {
     this.popover.close()
+    this.selected = null
     this.body.replaceChildren()
     this.resetButton.hidden = !this.view.isActive
     const result = this.result
     if (result === null) return
-    const shown = this.projected(result)
     this.renderNotices(result)
     if (this.viewName === 'json') {
-      this.body.append(this.pre(formatJson(shown)))
+      this.body.append(this.pre(formatJson(this.projected(result))))
       return
     }
     if (this.viewName === 'text') {
-      this.body.append(this.pre(formatTsv(shown)))
+      this.body.append(this.pre(formatTsv(this.projected(result))))
       return
     }
     if (result.columns.length === 0) {
@@ -295,7 +340,7 @@ export class ResultPanel {
       this.body.append(empty)
       return
     }
-    this.body.append(this.table(result, shown))
+    this.body.append(this.grid(result))
   }
 
   /** The result as the reader currently sees it: view applied, hidden columns dropped. */
@@ -316,57 +361,81 @@ export class ResultPanel {
     }
   }
 
-  /** Build the table view. */
-  private table(result: ResultSet, shown: ResultSet): HTMLElement {
-    const table = document.createElement('table')
-    table.className = 'dsb-table'
-    const thead = document.createElement('thead')
-    const headRow = document.createElement('tr')
-    const indexHead = document.createElement('th')
-    indexHead.className = 'dsb-index'
-    indexHead.scope = 'col'
-    headRow.append(indexHead)
+  /** Build the grid view. */
+  private grid(result: ResultSet): HTMLElement {
+    const grid = document.createElement('div')
+    grid.className = 'dsb-grid'
+    grid.setAttribute('role', 'grid')
     // A cell holding an unescaped '|' arrives as an extra cell, and the wire has
     // no way to say which cell owned the pipe, so the row is kept whole and the
     // grid widens rather than dropping values.
     const widest = result.rows.reduce((width, row) => Math.max(width, row.length), result.columns.length)
     const visible = this.visibleColumns(widest)
+    const shown = this.projected(result)
+
+    const head = document.createElement('div')
+    head.className = 'dsb-grid-head'
+    head.setAttribute('role', 'row')
+    const corner = document.createElement('div')
+    corner.className = 'dsb-rowno dsb-corner'
+    head.append(corner)
     for (const index of visible) {
       const name = result.columns[index] ?? '?'
-      const meta = this.metaFor(name)
-      const th = buildHeaderCell(name, index, meta, this.headerDeps(index))
-      if (this.numericColumn(result, index, meta)) th.classList.add('dsb-num')
-      headRow.append(th)
+      head.append(buildHeaderCell(name, index, this.metaFor(name), this.headerDeps(index, result, name)))
     }
-    thead.append(headRow)
-    const tbody = document.createElement('tbody')
+    grid.append(head)
+
     shown.rows.forEach((row, rowIndex) => {
-      const tr = document.createElement('tr')
-      const indexCell = document.createElement('td')
-      indexCell.className = 'dsb-index'
-      indexCell.textContent = String(rowIndex + 1)
-      tr.append(indexCell)
+      const element = document.createElement('div')
+      element.className = 'dsb-grid-row'
+      element.setAttribute('role', 'row')
+      const number = document.createElement('div')
+      number.className = 'dsb-rowno'
+      number.textContent = String(rowIndex + 1)
+      element.append(number)
       visible.forEach((originalIndex, position) => {
-        const cell = row[position]
-        const td = document.createElement('td')
-        if (cell === undefined || cell.isNull) {
-          td.className = 'dsb-null'
-          td.textContent = 'NULL'
-        } else {
-          td.textContent = cell.text
-          if (cell.text.length > 40) td.title = cell.text
-        }
-        const name = result.columns[originalIndex] ?? ''
-        if (this.numericColumn(result, originalIndex, this.metaFor(name))) td.classList.add('dsb-num')
-        td.addEventListener('click', () => {
-          this.openDetail(td, name, cell === undefined ? '' : cell.text, cell === undefined || cell.isNull)
-        })
-        tr.append(td)
+        const name = result.columns[originalIndex] ?? '?'
+        const cell = this.cell(row[position], result, originalIndex, name)
+        // The header and its cells must agree on the width, or every column
+        // drifts out of alignment under a scrolling body.
+        cell.style.width = String(this.widthFor(result, originalIndex, name)) + 'px'
+        cell.style.minWidth = cell.style.width
+        cell.style.maxWidth = cell.style.width
+        element.append(cell)
       })
-      tbody.append(tr)
+      grid.append(element)
     })
-    table.append(thead, tbody)
-    return table
+    return grid
+  }
+
+  /** One body cell. */
+  private cell(value: ResultCell | undefined, result: ResultSet, index: number, name: string): HTMLElement {
+    const td = document.createElement('div')
+    td.className = 'dsb-cell'
+    td.dataset.column = String(index)
+    td.setAttribute('role', 'gridcell')
+    const text = value === undefined ? '' : value.text
+    if (value === undefined || value.isNull) {
+      td.classList.add('dsb-null')
+      td.textContent = 'NULL'
+    } else {
+      td.textContent = text
+      if (text.length > 0) td.title = text
+    }
+    if (this.numericColumn(result, index, this.metaFor(name))) td.dataset.align = 'right'
+    td.addEventListener('click', () => { this.select(td) })
+    td.addEventListener('dblclick', () => {
+      this.openCell(td, name, value === undefined || value.isNull ? 'NULL' : text, value === undefined || value.isNull)
+    })
+    return td
+  }
+
+  /** Mark one cell as selected, clearing the previous one. */
+  private select(cell: HTMLElement): void {
+    if (this.selected === cell) return
+    delete this.selected?.dataset.selected
+    this.selected = cell
+    cell.dataset.selected = 'true'
   }
 
   /** Column indexes the reader has not hidden, up to the widest row. */
@@ -384,42 +453,61 @@ export class ResultPanel {
     return this.catalog.find(entry => entry.name.toLowerCase() === needle)
   }
 
-  /** Callbacks and current state one header cell needs. */
-  private headerDeps(index: number): HeaderCellDeps {
+  /** Callbacks and current state one header needs. */
+  private headerDeps(index: number, result: ResultSet, name: string): HeaderDeps {
     const state = this.view.current
     return {
       copy: this.copy.dictionary,
       infoLines: this.infoLines && this.catalog.length > 0,
       sort: state.sort,
       filtered: state.filter !== null && state.filter.index === index,
-      width: this.widths.get(index) ?? null,
+      width: this.widthFor(result, index, name),
       onOpen: (column, anchor) => { this.openMenu(column, anchor) },
-      onResize: (column, width) => { this.resize(column, width) },
+      onResize: (column, width) => { this.resize(column, width, name) },
     }
   }
 
-  /** Apply a dragged width to the header cell without rebuilding the table. */
-  private resize(index: number, width: number): void {
-    if (width <= 0) this.widths.delete(index)
-    else this.widths.set(index, width)
-    const th = this.body.querySelector<HTMLElement>('th[data-column="' + String(index) + '"]')
-    if (th === null) return
-    th.style.width = width <= 0 ? '' : String(width) + 'px'
-    th.style.minWidth = width <= 0 ? '' : String(width) + 'px'
-    th.style.maxWidth = width <= 0 ? '' : String(width) + 'px'
+  /**
+   * Width of one column: the reader's drag when there is one, otherwise a guess
+   * from the header text and the widest of the first rows.
+   */
+  private widthFor(result: ResultSet, index: number, name: string): number {
+    const known = this.widths.get(index)
+    if (known !== undefined) return known
+    const meta = this.infoLines ? this.metaFor(name) : undefined
+    const width = fitColumnWidth({
+      name,
+      type: meta?.type ?? '',
+      comment: meta?.comment ?? '',
+      values: sampleValues(result, index),
+    }, measure)
+    this.widths.set(index, width)
+    return width
+  }
+
+  /** Apply a dragged width to a column without rebuilding the grid. */
+  private resize(index: number, width: number, name: string): void {
+    const result = this.result
+    if (result === null) return
+    const anchor = this.body.querySelector<HTMLElement>('.dsb-th[data-column="' + String(index) + '"]')
+    if (anchor === null) return
+    if (width <= 0) {
+      // Double click: forget the drag and fit the content again.
+      this.widths.delete(index)
+      applyWidth(anchor, index, this.widthFor(result, index, name))
+      return
+    }
+    this.widths.set(index, width)
+    applyWidth(anchor, index, width)
   }
 
   /** Whether every non-null cell in a column looks numeric, or the type says so. */
   private numericColumn(result: ResultSet, index: number, meta: ColumnMeta | undefined): boolean {
-    if (meta !== undefined && NUMERIC_TYPE.test(meta.type.toLowerCase())) return true
-    let seen = false
-    for (const row of result.rows) {
+    if (meta !== undefined && isNumericType(meta.type)) return true
+    return looksNumeric(result.rows.flatMap(row => {
       const cell = row[index]
-      if (cell === undefined || cell.isNull) continue
-      if (!/^-?\d+(\.\d+)?$/.test(cell.text)) return false
-      seen = true
-    }
-    return seen
+      return cell === undefined || cell.isNull ? [] : [cell.text]
+    }))
   }
 
   /** Open the per-column menu. */
@@ -428,27 +516,36 @@ export class ResultPanel {
     if (result === null) return
     const name = result.columns[index] ?? ''
     const state = this.view.current
-    const menu = buildColumnMenu(name, this.metaFor(name), state.sort, state.filter !== null && state.filter.index === index, this.copy.dictionary, {
-      onCopyName: () => { void this.copyTextValue(name) },
-      onCopyValues: () => { void this.copyTextValue(this.columnValues(name, index)) },
-      onCopyComment: () => { void this.copyTextValue(this.metaFor(name)?.comment ?? '') },
-      onSort: (direction: SortDirection | null) => {
-        this.view.setSort(index, direction)
-        this.renderBody()
+    const active = state.filter !== null && state.filter.index === index
+    const menu = buildColumnMenu(
+      name,
+      this.metaFor(name),
+      state.sort,
+      active,
+      active ? state.filter?.text ?? '' : '',
+      this.copy.dictionary,
+      {
+        onCopyName: () => { void this.copyTextValue(name) },
+        onCopyValues: () => { void this.copyTextValue(this.columnValues(name, index)) },
+        onCopyComment: () => { void this.copyTextValue(this.metaFor(name)?.comment ?? '') },
+        onSort: (direction: SortDirection | null) => {
+          this.view.setSort(index, direction)
+          this.renderBody()
+        },
+        onFilter: (text: string | null) => {
+          this.view.setFilter(index, text)
+          this.renderBody()
+        },
+        onHide: () => {
+          this.view.hide(index)
+          this.renderBody()
+        },
+        onShowAll: () => {
+          this.view.showAll()
+          this.renderBody()
+        },
       },
-      onFilter: (text: string | null) => {
-        this.view.setFilter(index, text)
-        this.renderBody()
-      },
-      onHide: () => {
-        this.view.hide(index)
-        this.renderBody()
-      },
-      onShowAll: () => {
-        this.view.showAll()
-        this.renderBody()
-      },
-    })
+    )
     this.popover.open(menu, anchor, { className: 'dsb-pop-menu' })
   }
 
@@ -470,23 +567,37 @@ export class ResultPanel {
       .join('\n')
   }
 
-  /** Show the full value of one cell. */
-  private openDetail(anchor: HTMLElement, column: string, text: string, isNull: boolean): void {
-    const popover = document.createElement('div')
-    popover.className = 'dsb-detail'
+  /**
+   * Show one cell's full value. A double click asks for this; a single click
+   * only selects the cell, so reading a grid does not open a panel per click.
+   */
+  private openCell(anchor: HTMLElement, column: string, text: string, isNull: boolean): void {
+    const d = this.copy.dictionary
+    const pane = document.createElement('div')
+    pane.className = 'dsb-detail'
     const header = document.createElement('header')
     const title = document.createElement('span')
-    title.textContent = this.copy.dictionary.cellDetail + ' · ' + column
+    title.textContent = d.cellDetail + ' · ' + column
+    const actions = document.createElement('span')
+    actions.className = 'dsb-detail-actions'
+    const copy = document.createElement('button')
+    copy.type = 'button'
+    copy.className = 'dsb-action'
+    copy.textContent = d.copy
+    copy.addEventListener('click', () => { void this.copyTextValue(isNull ? 'NULL' : text) })
     const close = document.createElement('button')
     close.type = 'button'
     close.className = 'dsb-action'
-    close.textContent = this.copy.dictionary.close
+    close.textContent = d.close
     close.addEventListener('click', () => { this.popover.close() })
-    header.append(title, close)
+    actions.append(copy, close)
+    header.append(title, actions)
     const value = document.createElement('div')
+    value.className = 'dsb-detail-value'
+    if (isNull) value.dataset.null = 'true'
     value.textContent = isNull ? 'NULL' : text
-    popover.append(header, value)
-    this.popover.open(popover, anchor, { className: 'dsb-pop-detail' })
+    pane.append(header, value)
+    this.popover.open(pane, anchor, { className: 'dsb-pop-detail' })
   }
 
   /** A scrollable text pane. */
@@ -519,6 +630,22 @@ export class ResultPanel {
           : formatTsv(shown)
     await this.copyTextValue(text)
   }
+}
+
+/**
+ * Non-null texts from the start of one column, as much as a width decision needs.
+ * @param result - the result set.
+ * @param index - column index.
+ * @returns the sampled texts.
+ */
+function sampleValues(result: ResultSet, index: number): string[] {
+  const values: string[] = []
+  for (let row = 0; row < Math.min(result.rows.length, SAMPLE_ROWS); row += 1) {
+    const cell = result.rows[row]?.[index]
+    if (cell === undefined || cell.isNull) continue
+    values.push(cell.text)
+  }
+  return values
 }
 
 /**

@@ -104,6 +104,19 @@ DBX 的编辑器里，有选中就执行选中、没有选中就执行光标所�
 - 按钮 `mousedown` 被 `preventDefault`，点按钮不会丢失选中；
 - 全文档只有一个 `selectionchange` 监听（`client/index.ts`，rAF 合并），不是每张卡一个。
 
+## 结果网格：为什么不用 `<table>`
+
+第一版用 `<table>`，宽表会把每个列都撑开（`min-width:100%` 让浏览器把多余宽度均分给列），
+于是 4 列数据会摊成一张满是空白的表，列宽也不受控。现在改成 **div 网格 + 显式列宽**，和 DBX 的
+`DataGrid` 一个思路：每行是一排 `flex` 单元格，表头和行号列 `position: sticky`。
+列宽由 `domain/column-fit.ts` 算：取「列名 / 类型 / 注释 / 前 40 行的值」里最宽的那个，
+单个值最多按 40 字符算，再加内边距，夹在 76–300 px 之间；拖过之后就用你拖的宽度。
+表头和单元格写的是**同一个像素值**，所以横向滚动时列不会错位（用 canvas 量字宽，不读布局）。
+
+滚动只有一个 `overflow:auto` 的容器：滚轮先滚网格，网格到底了继续滚页面。
+之前这里写了 `overscroll-behavior: contain`，它的语义就是**切断**滚动链——鼠标停在表格上时页面就不动了，
+这正是你遇到的「滚轮失效」，现在去掉了。
+
 ## 列信息：类型与注释
 
 结果值走的是 Markdown 文本，**类型和注释不在里面**。所以插件在结果落地之后，再问一次目录：
@@ -130,8 +143,20 @@ varchar(32)            ← 类型
 | 操作 | 复制列名 / 复制整列、升序、降序、清除排序、隐藏此列、显示全部列 |
 | 筛选 | 输入子串回车过滤（大小写不敏感，`NULL` 也能按名字筛到） |
 
-再加两处表头交互：拖动列右边缘**调整列宽**、双击**自适应**；结果头部有「列信息」开关（关掉只留列名，
-省空间）和「重置视图」按钮。
+表头交互：
+
+| 操作 | 行为 |
+| --- | --- |
+| 单击表头 | 打开列菜单（上面那张） |
+| 拖动表头右边缘 | 调整列宽（64–640 px） |
+| 双击表头右边缘 | 自适应：按内容重新算一次宽度 |
+
+单元格：**单击只选中**（描边高亮，方便对齐读数），**双击**才弹出单元格详情（大段 JSON、备注这类长内容），
+详情里有复制和关闭。第一版单击就弹面板，在网格里点一下就挡住半张表，是纯噪音。
+
+结果头部还有「列信息」开关（关掉只留列名，省空间）和「重置视图」按钮（清掉排序/筛选/隐藏/列宽）。
+列目录要是读不到（比如 Host 半没重启、路由不存在），网格不会装没事：会在结果下方写
+「列信息不可用（HTTP 404）：类型与注释不显示」，一眼看出是版本不对还是查询失败。
 
 排序、筛选、隐藏列都是**视图状态**（`client/grid-view.ts`），不改结果本身：复制永远复制你看到的那份，
 排序不会重排底层行，`NULL` 在升序和降序里都排最后。
@@ -196,7 +221,7 @@ dsh plugin --profile web remove dsh-sqlboy
 cd /Users/staff/myProject/dsh-sqlboy
 npm install          # esbuild + typescript
 npm run build        # lib/index.js（Host，逐文件 ESM）+ lib/client.js（浏览器，ModuleLoader 包装）
-npm test             # node --test：108 个用例（见下）
+npm test             # node --test：115 个用例（见下）
 npm run test:coverage # 同上，带覆盖率
 npm run check        # tsc --noEmit
 npm run lint         # eslint（flat config：类型 import、no-any、行尾、禁 as unknown）
@@ -220,6 +245,7 @@ npm run build        # 改完源码重新构建（profile 是 link: 安装，构
 | `sql-table.test.mjs` | 语句里的表引用：FROM/JOIN/UPDATE/INTO、`db.t` 与反引号/双引号/方括号、派生表与表函数不算表、注释和字符串里的 `FROM` 不算表、去重与上限 |
 | `sql-selection.test.mjs` | 选中规则：多行拼接、半行选中、空白选中等于没选中、有选中用选中没有用整块 |
 | `grid-view.test.mjs` | 视图状态：数值/文本排序、升序降序都让 NULL 最后、排序不改原数组、子串筛选、隐藏列与重置 |
+| `column-fit.test.mjs` | 列宽：最宽的一项加内边距、超长值不独占整张卡、注释只能把列加宽到两倍、上下限夹取、空列仍留下列名宽度；数值类型与「看起来像数字」的判定 |
 | `describe-columns.test.mjs` | 目录用例：按语句里的表逐个查、同名列先到先得、查不到的表不影响其它列、关闭开关与无表语句都不发请求、表数量上限、取消后不再发下一次 |
 | `execute-sql.test.mjs` | 只读闸门、语句数上限、行数夹取、计时与失败归类 |
 | `statement.test.mjs` | 语句分类（`WITH … INSERT` 是写、注释剥离、多语句计数） |
@@ -228,8 +254,18 @@ npm run build        # 改完源码重新构建（profile 是 link: 安装，构
 | `prefs.test.mjs` | 库选择记忆：按连接存取、上限、JSON 损坏、存储被拒、无存储 |
 | `detect.test.mjs` | 代码块判定：SQL 标签、别的语言标签不劫持、无标签时按内容嗅探 |
 
-浏览器界面可以不启动 DSH 单独看：`harness/index.html` 用桩 `fetch` 喂真实结构的数据，
-直接 `open harness/index.html`（截图 `harness/harness.png` 就是这么来的）。
+浏览器界面可以不启动 DSH 单独看：`harness/index.html` 用桩 `fetch` 喂真实结构的数据
+（5 张卡：成功 / 多语句选中 / 200 行长表 / 失败 / 非 SQL），直接 `open harness/index.html`。
+
+为了让 harness 准，它会加载**宿主自己的样式表**（生成的，不入库）：
+
+```sh
+node scripts/fetch-app-css.mjs "http://127.0.0.1:3080/?token=…"   # 写 harness/app.css
+```
+
+截图和交互检查不是靠肉眼：`/tmp/cdp-*.mjs` 那类脚本用 CDP 驱动真实 Chrome，滚轮事件走
+`Input.dispatchMouseEvent`，然后断言 `scrollTop`、`scrollY`、表头与单元格的
+`getBoundingClientRect().width` 是否相等。
 
 ## 已验证 / 未验证
 
@@ -241,6 +277,11 @@ npm run build        # 改完源码重新构建（profile 是 link: 安装，构
   （独立 3199 实例上验证）；
 - 选中执行与列菜单在 harness 里验证：选中第二个语句后按钮变「运行选中」、chip 变「选中 · SELECT · 只读」，
   表头三行（名称/类型/注释）加 PK 徽标，列菜单里的列信息与操作齐全（`harness/harness.png`）；
+- **滚轮与列宽在真实 Chrome 里断言过**（CDP，不是肉眼）：鼠标停在 200 行的网格上滚动 →
+  `gridScrollTop=200` 且 `window.scrollY` 不动；继续滚到网格底部 → 页面接着滚（`pageChained=true`）；
+  拖动表头右边缘 90px → 表头与单元格宽度同时从 105 变 195，六列全部 `th === cell`；
+- **增量诊断**：`/dsh-sqlboy/config.json` 里有没有 `columnMetadata` 这个键，就能看出跑的是不是新构建
+  （Host 半在进程启动时加载，光刷新页面不会换路由表）；
 - 宿主确实把每行渲染成 `<span class="line">`（`packages/client/ui-primitives/src/markdown/CodeBlock.tsx`），
   选中读取按行重建，与 harness 一致；
 - 执行链路真的走到了 `ctx.tools.execute` → `mcp__dbx__dbx_execute_query`（返回的是 DBX 的驱动报错原文，

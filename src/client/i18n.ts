@@ -20,7 +20,7 @@ export type CopyKey =
   | 'yes' | 'no' | 'copyColumnName' | 'copyColumnValues' | 'sortAsc' | 'sortDesc' | 'sortClear'
   | 'filterColumn' | 'filterApply' | 'filterClear' | 'hideColumn' | 'showAllColumns'
   | 'resetView' | 'filterSummary' | 'hiddenSummary' | 'resizeHint' | 'emptyComment'
-  | 'copyColumnComment'
+  | 'copyColumnComment' | 'catalogFailed'
 
 const ZH: Record<CopyKey, string> = {
   run: '运行',
@@ -94,6 +94,7 @@ const ZH: Record<CopyKey, string> = {
   resizeHint: '拖动调整列宽，双击自适应',
   emptyComment: '（无注释）',
   copyColumnComment: '复制注释',
+  catalogFailed: '列信息不可用（{reason}）：类型与注释不显示',
 }
 
 const EN: Record<CopyKey, string> = {
@@ -168,6 +169,7 @@ const EN: Record<CopyKey, string> = {
   resizeHint: 'Drag to resize, double-click to fit',
   emptyComment: '(no comment)',
   copyColumnComment: 'Copy comment',
+  catalogFailed: 'Column info unavailable ({reason}) — types and comments are hidden',
 }
 
 /** Failure-code copy for codes the card itself maps to a sentence. */

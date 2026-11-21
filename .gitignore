@@ -1,4 +1,6 @@
 node_modules/
 lib/
 *.log
+# The app stylesheet is fetched from a running GUI for harness fidelity.
+harness/app.css
 .DS_Store

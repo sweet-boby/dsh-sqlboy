@@ -326,6 +326,7 @@ export class SqlCard {
       const payload = await describeColumns({ sql, connectionId, database }, controller.signal)
       if (this.disposed || this.catalog !== controller) return
       if (payload.ok) this.panel.setColumnMeta(payload.columns)
+      else this.panel.setColumnMetaFailure(payload.failure.detail)
     } catch {
       // A catalog that cannot answer only costs the header its type lines.
     } finally {

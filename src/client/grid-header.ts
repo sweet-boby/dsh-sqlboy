@@ -1,9 +1,10 @@
 /**
- * One result header cell, plus the menu it opens.
+ * One column header, and the menu it opens.
  *
- * DBX shows the column name, the declared type under it, the comment under
- * that, a key badge, and an action menu per column; the same facts are worth
- * having here, with the catalog entries this plugin could resolve.
+ * The structure follows DBX's DataGridColumnHeader: the column name on the
+ * first line with its key badge, the declared type below it, then the comment;
+ * a key badge, sort and filter indicators sit next to the name. Clicking opens
+ * a menu holding the catalog facts and the actions.
  *
  * Values only come in; the caller owns popover placement, clipboard writes, and
  * re-rendering.
@@ -18,14 +19,14 @@ import type { CopyKey } from './i18n.js'
 /** Active copy table. */
 export type Copy = Record<CopyKey, string>
 
-/** Width in pixels below which a column cannot be dragged. */
-const MIN_WIDTH = 56
+/** Narrowest a column may be dragged. */
+const MIN_WIDTH = 64
 
-/** Width in pixels a drag cannot exceed. */
-const MAX_WIDTH = 720
+/** Widest a column may be dragged. */
+const MAX_WIDTH = 640
 
-/** What the panel supplies when building a header cell. */
-export interface HeaderCellDeps {
+/** What the panel supplies when building a header. */
+export interface HeaderDeps {
   /** Active copy table. */
   readonly copy: Copy
   /** Whether the type and comment lines are shown. */
@@ -34,8 +35,8 @@ export interface HeaderCellDeps {
   readonly sort: SortState | null
   /** Whether the view filters on this column. */
   readonly filtered: boolean
-  /** Explicit width in pixels, or null to let the browser size the column. */
-  readonly width: number | null
+  /** Column width in pixels, already resolved by the panel. */
+  readonly width: number
   /**
    * The reader asked for this column's menu.
    * @param index - column index.
@@ -56,26 +57,27 @@ export interface HeaderCellDeps {
  * @param index - column index in the result.
  * @param meta - catalog entry the name resolved to, or undefined.
  * @param deps - copy, view state, and callbacks.
- * @returns the cell to append to the header row.
+ * @returns the element to append to the header row.
  */
 export function buildHeaderCell(
   columnName: string,
   index: number,
   meta: ColumnMeta | undefined,
-  deps: HeaderCellDeps,
-): HTMLTableCellElement {
+  deps: HeaderDeps,
+): HTMLElement {
   const d = deps.copy
-  const th = document.createElement('th')
-  th.scope = 'col'
-  th.className = 'dsb-th'
-  th.dataset.column = String(index)
-  if (meta !== undefined && meta.type.length > 0) th.dataset.type = meta.type
-  if (deps.filtered) th.dataset.filtered = 'true'
+  const cell = document.createElement('div')
+  cell.className = 'dsb-th'
+  cell.dataset.column = String(index)
+  cell.setAttribute('role', 'columnheader')
+  if (deps.infoLines && meta !== undefined) cell.dataset.info = 'true'
+  if (deps.filtered) cell.dataset.filtered = 'true'
+  setWidth(cell, deps.width)
 
   const main = document.createElement('button')
   main.type = 'button'
   main.className = 'dsb-th-main'
-  main.title = describe(columnName, meta, d)
+  main.title = hoverText(columnName, meta, d)
   main.setAttribute('aria-label', d.columnMenuTitle + ': ' + columnName)
 
   const top = document.createElement('span')
@@ -94,7 +96,7 @@ export function buildHeaderCell(
   if (deps.sort !== null && deps.sort.index === index) {
     const arrow = document.createElement('span')
     arrow.className = 'dsb-th-sort'
-    arrow.textContent = deps.sort.direction === 'asc' ? '↑' : '↓'
+    arrow.textContent = deps.sort.direction === 'asc' ? '\u2191' : '\u2193'
     arrow.title = deps.sort.direction === 'asc' ? d.sortAsc : d.sortDesc
     top.append(arrow)
   }
@@ -109,23 +111,35 @@ export function buildHeaderCell(
 
   if (deps.infoLines && meta !== undefined) {
     if (meta.type.length > 0) main.append(line('dsb-th-type', meta.type))
-    main.append(line('dsb-th-comment', meta.comment.length > 0 ? meta.comment : d.emptyComment))
+    if (meta.comment.length > 0) main.append(line('dsb-th-comment', meta.comment))
   }
-  main.addEventListener('click', () => { deps.onOpen(index, th) })
-  th.append(main)
+  main.addEventListener('click', () => { deps.onOpen(index, cell) })
+  cell.append(main)
 
   const grip = document.createElement('span')
   grip.className = 'dsb-th-grip'
   grip.title = d.resizeHint
-  attachResize(grip, th, index, deps)
-  th.append(grip)
+  grip.setAttribute('aria-hidden', 'true')
+  attachResize(grip, cell, index, deps)
+  cell.append(grip)
+  return cell
+}
 
-  if (deps.width !== null) {
-    th.style.width = String(deps.width) + 'px'
-    th.style.minWidth = String(deps.width) + 'px'
-    th.style.maxWidth = String(deps.width) + 'px'
+/**
+ * Set one column's width on a header and its cells.
+ * @param element - the header cell, used to find the grid it belongs to.
+ * @param index - column index.
+ * @param width - width in pixels.
+ */
+export function applyWidth(element: HTMLElement, index: number, width: number): void {
+  const grid = element.closest('.dsb-grid')
+  if (grid === null) {
+    setWidth(element, width)
+    return
   }
-  return th
+  for (const node of Array.from(grid.querySelectorAll<HTMLElement>('[data-column="' + String(index) + '"]'))) {
+    setWidth(node, width)
+  }
 }
 
 /** One secondary line under the name. */
@@ -137,28 +151,27 @@ function line(className: string, text: string): HTMLElement {
   return span
 }
 
-/** Hover text for the cell: name plus whatever the catalog added. */
-function describe(columnName: string, meta: ColumnMeta | undefined, d: Copy): string {
-  if (meta === undefined) return columnName
+/** Hover text for the header: name plus whatever the catalog added. */
+function hoverText(columnName: string, meta: ColumnMeta | undefined, d: Copy): string {
+  if (meta === undefined) return columnName + '\n' + d.columnInfo + '\uFF1A' + d.columnMenuTitle
   const parts = [columnName]
   if (meta.type.length > 0) parts.push(meta.type)
   if (meta.comment.length > 0) parts.push(meta.comment)
+  parts.push(d.columnNullable + ': ' + (meta.nullable === null ? '?' : meta.nullable ? d.yes : d.no))
   parts.push(d.columnSource + ': ' + meta.table)
   return parts.join(' · ')
 }
 
-/** Drag the right edge to widen, double-click to let the browser fit. */
-function attachResize(grip: HTMLElement, th: HTMLElement, index: number, deps: HeaderCellDeps): void {
+/** Drag the right edge to widen, double-click to fit the content. */
+function attachResize(grip: HTMLElement, cell: HTMLElement, index: number, deps: HeaderDeps): void {
   grip.addEventListener('pointerdown', event => {
     event.preventDefault()
     event.stopPropagation()
     const startX = event.clientX
-    const startWidth = th.getBoundingClientRect().width
-    const target = grip
-    target.setPointerCapture(event.pointerId)
+    const startWidth = cell.getBoundingClientRect().width
+    grip.setPointerCapture(event.pointerId)
     const move = (moveEvent: PointerEvent): void => {
-      const width = clamp(startWidth + (moveEvent.clientX - startX))
-      deps.onResize(index, width)
+      deps.onResize(index, clamp(startWidth + (moveEvent.clientX - startX)))
     }
     const end = (): void => {
       grip.removeEventListener('pointermove', move)
@@ -176,17 +189,26 @@ function attachResize(grip: HTMLElement, th: HTMLElement, index: number, deps: H
   })
 }
 
-/** Keep a dragged width inside the window the grid accepts. */
+/** Keep a dragged width inside the range the grid accepts. */
 function clamp(width: number): number {
   return Math.round(Math.min(Math.max(MIN_WIDTH, width), MAX_WIDTH))
+}
+
+/** Write one width, or clear it for automatic sizing. */
+function setWidth(element: HTMLElement, width: number): void {
+  element.style.width = width > 0 ? String(width) + 'px' : ''
+  element.style.minWidth = width > 0 ? String(width) + 'px' : ''
+  element.style.maxWidth = width > 0 ? String(width) + 'px' : ''
 }
 
 /** What the column menu calls back into the panel. */
 export interface ColumnMenuHandlers {
   /** Copy the column name. */
   readonly onCopyName: () => void
-  /** Copy the column's values, one per line. */
+  /** Copy this column's values. */
   readonly onCopyValues: () => void
+  /** Copy this column's comment. */
+  readonly onCopyComment: () => void
   /**
    * Order by this column, or clear the order.
    * @param direction - chosen direction, or null to clear.
@@ -197,8 +219,6 @@ export interface ColumnMenuHandlers {
    * @param text - needle, or null to clear.
    */
   readonly onFilter: (text: string | null) => void
-  /** Copy this column's comment. */
-  readonly onCopyComment: () => void
   /** Hide this column. */
   readonly onHide: () => void
   /** Show every hidden column. */
@@ -206,12 +226,13 @@ export interface ColumnMenuHandlers {
 }
 
 /**
- * Build the menu one header cell opens: catalog facts first, then the actions,
- * then the filter box.
+ * Build the menu one column opens: catalog facts first, then the actions, then
+ * the filter box.
  * @param columnName - column the menu belongs to.
  * @param meta - catalog entry the name resolved to, or undefined.
  * @param sort - active ordering, so the menu can mark the current one.
  * @param filtered - whether the active filter reads this column.
+ * @param activeFilter - current filter text, so the box starts filled.
  * @param copy - active copy table.
  * @param handlers - callbacks into the panel.
  * @returns the menu content.
@@ -221,17 +242,13 @@ export function buildColumnMenu(
   meta: ColumnMeta | undefined,
   sort: SortState | null,
   filtered: boolean,
+  activeFilter: string,
   copy: Copy,
   handlers: ColumnMenuHandlers,
 ): HTMLElement {
   const d = copy
   const menu = document.createElement('div')
   menu.className = 'dsb-menu'
-
-  const title = document.createElement('div')
-  title.className = 'dsb-menu-title'
-  title.textContent = d.columnMenuTitle
-  menu.append(title)
 
   const grid = document.createElement('dl')
   grid.className = 'dsb-menu-info'
@@ -241,9 +258,7 @@ export function buildColumnMenu(
     if (meta.comment.length > 0) {
       grid.append(term(d.columnComment), fact(meta.comment, { label: d.copy, title: d.copyColumnComment, run: handlers.onCopyComment }))
     }
-    if (meta.nullable !== null) {
-      grid.append(term(d.columnNullable), fact(meta.nullable ? d.yes : d.no))
-    }
+    if (meta.nullable !== null) grid.append(term(d.columnNullable), fact(meta.nullable ? d.yes : d.no))
     grid.append(term(d.columnPrimary), fact(meta.primaryKey ? d.yes : d.no))
     grid.append(term(d.columnSource), fact(meta.table))
   }
@@ -266,6 +281,7 @@ export function buildColumnMenu(
   input.type = 'search'
   input.className = 'dsb-input'
   input.placeholder = d.filterColumn
+  input.value = filtered ? activeFilter : ''
   input.setAttribute('aria-label', d.filterColumn)
   const apply = document.createElement('button')
   apply.type = 'button'

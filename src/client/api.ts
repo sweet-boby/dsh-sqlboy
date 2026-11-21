@@ -80,6 +80,11 @@ export async function describeColumns(body: ColumnsRequestBody, signal: AbortSig
     body: JSON.stringify(body),
     signal,
   })
+  if (!response.ok) {
+    // A Host half that predates this route answers 404/405: say so rather than
+    // leaving the headers plain with no explanation.
+    return { ok: false, failure: { code: 'gateway-error', detail: 'HTTP ' + String(response.status) } }
+  }
   return await response.json() as ColumnsPayload
 }
 

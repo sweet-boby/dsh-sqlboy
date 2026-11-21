@@ -3,14 +3,19 @@
 <head>
 <meta charset="utf-8">
 <title>dsh-sqlboy · harness</title>
+<!-- The real app stylesheet, when fetched by scripts/fetch-app-css.mjs: the card
+     is judged inside the Host's own CSS, not in a bare page. -->
+<link rel="stylesheet" href="./app.css">
 <style>
   :root { color-scheme: light; }
   body {
     --dsw-alias-label-primary: #1b1b1f; --dsw-alias-label-secondary: #4a4d57;
-    --dsw-alias-label-tertiary: #80848e; --dsw-alias-border-l2: rgba(20, 22, 30, .12);
+    --dsw-alias-label-tertiary: #80848e; --dsw-alias-label-danger: #d5484b;
+    --dsw-alias-border-l2: rgba(20, 22, 30, .12);
     --dsw-alias-border-l3: rgba(20, 22, 30, .22); --dsw-alias-bg-layer-1: #f6f7f9;
-    --dsw-alias-bg-layer-2: #eef0f4; --dsw-alias-bg-overlay: #fff; --dsw-alias-brand-primary: #4d6bfe;
-    margin: 0; padding: 28px 32px 60px; background: #fff; color: var(--dsw-alias-label-primary);
+    --dsw-alias-bg-layer-2: #eef0f4; --dsw-alias-bg-base: #fff; --dsw-alias-bg-overlay: #fff;
+    --dsw-alias-brand-primary: #14161a; --dsw-radius-lg: 10px;
+    margin: 0; padding: 28px 32px 60vh; background: #fff; color: var(--dsw-alias-label-primary);
     font-family: -apple-system, "PingFang SC", system-ui, sans-serif; font-size: 14px;
   }
   .turn { max-width: 900px; }
@@ -53,7 +58,7 @@ LIMIT 50;</code></pre></div>
   <div class="spacer"></div>
   <p>一个块里有多条语句时，用鼠标选中要跑的那条，按钮会变成「运行选中」：</p>
 
-  <!-- Card 2: several statements, one of them selected with the mouse -->
+  <!-- Card 2: several statements, one selected with the mouse -->
   <div class="md-code-block" id="card-multi">
     <div data-code-block-banner><span>sql</span><span>复制</span></div>
     <div data-code-block-content><pre><code><span class="line">-- 第一，先看订单总量</span>
@@ -66,9 +71,21 @@ LIMIT 50;</code></pre></div>
   </div>
 
   <div class="spacer"></div>
+  <p>200 行的结果自己滚动，页面也还能滚（滚轮在表格上不会失效）：</p>
+
+  <!-- Card 3: a long result, to check scrolling over the grid -->
+  <div class="md-code-block" id="card-long">
+    <div data-code-block-banner><span>sql</span><span>复制</span></div>
+    <div data-code-block-content><pre><code>SELECT id, account_id, business_id, admin_id, delivery_strategy_id, tag
+FROM media_ad_account
+ORDER BY id DESC
+LIMIT 200;</code></pre></div>
+  </div>
+
+  <div class="spacer"></div>
   <p>如果连接不在白名单里，执行会直接报错，卡片会把错误原文带出来：</p>
 
-  <!-- Card 3: a SQL fence whose run fails at the connection -->
+  <!-- Card 4: a SQL fence whose run fails at the connection -->
   <div class="md-code-block" id="card-fail">
     <div data-code-block-banner><span>mysql</span><span>复制</span></div>
     <div data-code-block-content><pre><code>-- FAIL 触发错误分支
@@ -77,7 +94,7 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
 
   <div class="spacer"></div>
 
-  <!-- Card 4: not SQL, must stay untouched -->
+  <!-- Card 5: not SQL, must stay untouched -->
   <div class="md-code-block" id="card-other">
     <div data-code-block-banner><span>python</span><span>复制</span></div>
     <div data-code-block-content><pre><code>def fetch():
@@ -115,20 +132,39 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
     ['SO20261120094', '李澜', '132.40', '1', '2026-11-20 19:48:37', '加急'],
   ]
 
-  const SUCCESS = {
+  const LONG = []
+  for (let index = 0; index < 200; index += 1) {
+    LONG.push([
+      String(749847 - index),
+      String(1880095366377000 + index * 37),
+      index % 17 === 0 ? '15' : String(index % 23),
+      index % 5 === 0 ? '73' : '0',
+      String(index % 4),
+      index % 7 === 0 ? '拉数据勿用' : '',
+    ])
+  }
+
+  const resultOf = (columns, rows, elapsedMs) => ({
     ok: true,
     result: {
-      columns: ['order_id', 'customer', 'amount', 'paid', 'created_at', 'note'],
-      rows: ROWS.map(row => row.map(text => ({ text: text === null ? 'NULL' : text, isNull: text === null }))),
-      rowCount: ROWS.length,
+      columns,
+      rows: rows.map(row => row.map(text => ({ text: text === null ? 'NULL' : text, isNull: text === null }))),
+      rowCount: rows.length,
       affectedRows: null,
       truncated: false,
       ragged: false,
       truncatedCells: 0,
       messages: [],
-      elapsedMs: 34,
+      elapsedMs,
     },
-  }
+  })
+
+  const ORDERS = resultOf(['order_id', 'customer', 'amount', 'paid', 'created_at', 'note'], ROWS, 34)
+  const ACCOUNTS = resultOf(
+    ['id', 'account_id', 'business_id', 'admin_id', 'delivery_strategy_id', 'tag'],
+    LONG,
+    1150,
+  )
 
   // What dbx_describe_table answers for orders + customers.
   const COLUMNS = {
@@ -140,6 +176,12 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
       { name: 'paid', type: 'tinyint(1)', nullable: false, defaultValue: '0', comment: '是否已支付', primaryKey: false, table: 'order_center.orders' },
       { name: 'created_at', type: 'datetime', nullable: false, defaultValue: null, comment: '下单时间', primaryKey: false, table: 'order_center.orders' },
       { name: 'note', type: 'varchar(255)', nullable: true, defaultValue: null, comment: '备注', primaryKey: false, table: 'order_center.orders' },
+      { name: 'id', type: 'bigint(20)', nullable: false, defaultValue: null, comment: '主键ID', primaryKey: true, table: 'genesis.media_ad_account' },
+      { name: 'account_id', type: 'varchar(50)', nullable: false, defaultValue: null, comment: '广告账户id', primaryKey: false, table: 'genesis.media_ad_account' },
+      { name: 'business_id', type: 'int(11)', nullable: false, defaultValue: '0', comment: '业务线', primaryKey: false, table: 'genesis.media_ad_account' },
+      { name: 'admin_id', type: 'int(11)', nullable: false, defaultValue: '0', comment: '后台用户表 id-负责人', primaryKey: false, table: 'genesis.media_ad_account' },
+      { name: 'delivery_strategy_id', type: 'int(11)', nullable: false, defaultValue: '0', comment: '投放策略id', primaryKey: false, table: 'genesis.media_ad_account' },
+      { name: 'tag', type: 'varchar(255)', nullable: true, defaultValue: '', comment: '备注标签', primaryKey: false, table: 'genesis.media_ad_account' },
     ],
   }
 
@@ -154,10 +196,13 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
     const reply = payload => ({ ok: true, status: 200, json: async () => payload })
     if (path.endsWith('/config.json')) return reply(CONFIG)
     if (path.endsWith('/connections')) return reply(CONNECTIONS)
-    if (path.endsWith('/databases')) return reply({ ok: true, databases: ['order_center', 'user_center', 'report_dw'] })
+    if (path.endsWith('/databases')) return reply({ ok: true, databases: ['order_center', 'user_center', 'report_dw', 'genesis'] })
     if (path.endsWith('/columns')) return reply(COLUMNS)
     if (path.endsWith('/execute')) {
-      return reply(body().sql.includes('-- FAIL') ? FAILURE : SUCCESS)
+      const sql = body().sql
+      if (sql.includes('-- FAIL')) return reply(FAILURE)
+      if (sql.includes('media_ad_account')) return reply(ACCOUNTS)
+      return reply(ORDERS)
     }
     return reply({})
   }
@@ -175,25 +220,23 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
   }
   exports.apply({ inject: (services, register) => register({ get: () => localeRuntime }) })
 
-  const step = (delay, run) => new Promise(resolve => {
-    setTimeout(() => { run(); resolve() }, delay)
-  })
+  const wait = delay => new Promise(resolve => { setTimeout(resolve, delay) })
 
-  // Settle long enough for the 350ms fence timer, then drive the cards.
-  awaitDelivery()
-  async function awaitDelivery() {
-    await step(600, () => {})
-    const okCard = document.querySelector('#card-ok + .dsb-root')
-    const failCard = document.querySelector('#card-fail + .dsb-root')
-    okCard.querySelector('.dsb-run').click()
-    failCard.querySelector('.dsb-run').click()
-    // The catalog lookup answers after the run, so give it a turn to land.
-    await step(400, () => {})
+  async function drive() {
+    // Settle past the 350ms fence timer before touching anything.
+    await wait(600)
+    const card = id => document.querySelector('#' + id + ' + .dsb-root')
+    card('card-ok').querySelector('.dsb-run').click()
+    card('card-long').querySelector('.dsb-run').click()
+    card('card-fail').querySelector('.dsb-run').click()
+    await wait(400)
     // Open one column menu, as a reader would by clicking the header.
-    const header = okCard.querySelector('th[data-column="2"] .dsb-th-main')
+    const header = card('card-ok').querySelector('.dsb-th[data-column="2"] .dsb-th-main')
     if (header) header.click()
+    // A single click only selects a cell; there is no panel for it.
+    const accountCell = card('card-long').querySelector('.dsb-grid-row .dsb-cell[data-column="1"]')
+    if (accountCell) accountCell.click()
     // Select the second statement of the multi-statement block with the mouse.
-    const multi = document.querySelector('#card-multi + .dsb-root')
     const lines = document.querySelectorAll('#card-multi .line')
     const range = document.createRange()
     range.setStart(lines[3].firstChild, 0)
@@ -202,9 +245,10 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
     selection.removeAllRanges()
     selection.addRange(range)
     document.dispatchEvent(new Event('selectionchange'))
-    await step(300, () => {})
+    await wait(300)
     window.__HARNESS_READY__ = true
   }
+  drive()
 </script>
 </body>
 </html>
