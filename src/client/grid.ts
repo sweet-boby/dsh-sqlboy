@@ -30,6 +30,7 @@ import type { HeaderDeps } from './grid-header.js'
 import { applyView, GridView } from './grid-view.js'
 import type { SortDirection } from './grid-view.js'
 import { fill, type CopyKey } from './i18n.js'
+import { displayTimestamp, isTimestampColumn, timestampFormatter } from './timestamp.js'
 import { Popover } from './popover.js'
 
 /** View the panel currently shows. */
@@ -81,6 +82,8 @@ export class ResultPanel {
   private readonly popover = new Popover()
   private readonly widths = new Map<number, number>()
   private result: ResultSet | null = null
+  private timestampColumns = new Set<number>()
+  private readonly dateFormatter = timestampFormatter()
   private catalog: readonly ColumnMeta[] = []
   private catalogNotice = ''
   private viewName: ResultView = 'table'
@@ -106,6 +109,8 @@ export class ResultPanel {
   /** Show a successful result. */
   show(result: ResultSet): void {
     this.result = result
+    this.timestampColumns = new Set(result.columns.flatMap((name, index) =>
+      isTimestampColumn(name, result.rows.map(row => row[index])) ? [index] : []))
     this.view.reset()
     this.widths.clear()
     this.selected = null
@@ -407,15 +412,20 @@ export class ResultPanel {
       td.classList.add('dsb-null')
       td.textContent = 'NULL'
     } else {
-      td.textContent = text
-      if (text.length > 0) td.title = text
+      const displayed = this.cellDisplay(index, text)
+      td.textContent = displayed
+      if (text.length > 0) td.title = displayed === text ? text : `${displayed} (${this.dateFormatter.resolvedOptions().timeZone}) · ${text}`
     }
-    if (this.numericColumn(result, index, this.metaFor(name))) td.dataset.align = 'right'
+    if (!this.view.current.dates.includes(index) && this.numericColumn(result, index, this.metaFor(name))) td.dataset.align = 'right'
     td.addEventListener('click', () => { this.select(td) })
     td.addEventListener('dblclick', () => {
       this.openCell(td, name, value === undefined || value.isNull ? 'NULL' : text, value === undefined || value.isNull)
     })
     return td
+  }
+
+  private cellDisplay(index: number, text: string): string {
+    return this.view.current.dates.includes(index) ? displayTimestamp(text, this.dateFormatter) : text
   }
 
   /** Mark one cell as selected, clearing the previous one. */
@@ -450,6 +460,16 @@ export class ResultPanel {
       sort: state.sort,
       filtered: state.filter !== null && state.filter.index === index,
       width: this.widthFor(result, index, name),
+      dateToggle: this.timestampColumns.has(index) ? {
+        active: state.dates.includes(index),
+        zone: this.dateFormatter.resolvedOptions().timeZone,
+        run: () => {
+          this.view.toggleDate(index)
+          this.widths.delete(index)
+          this.renderBody()
+          this.body.querySelector<HTMLElement>(`.dsb-th[data-column="${index}"] .dsb-date-toggle`)?.focus({ preventScroll: true })
+        },
+      } : undefined,
       onOpen: (column, anchor) => { this.openMenu(column, anchor) },
       onResize: (column, width) => { this.resize(column, width, name) },
     }
@@ -467,10 +487,11 @@ export class ResultPanel {
       name,
       type: meta?.type ?? '',
       comment: meta?.comment ?? '',
-      values: sampleValues(result, index),
+      values: sampleValues(result, index).map(text => this.cellDisplay(index, text)),
     }, measure)
-    this.widths.set(index, width)
-    return width
+    const fitted = this.timestampColumns.has(index) ? Math.max(width, 136) : width
+    this.widths.set(index, fitted)
+    return fitted
   }
 
   /** Apply a dragged width to a column without rebuilding the grid. */

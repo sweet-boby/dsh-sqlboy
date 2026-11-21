@@ -39,10 +39,11 @@ export interface ViewState {
   readonly filter: FilterState | null
   /** Column indexes the reader hid. */
   readonly hidden: readonly number[]
+  readonly dates: readonly number[]
 }
 
 /** The untouched view. */
-export const EMPTY_VIEW: ViewState = { sort: null, filter: null, hidden: [] }
+export const EMPTY_VIEW: ViewState = { sort: null, filter: null, hidden: [], dates: [] }
 
 /**
  * Project rows through a view.
@@ -138,6 +139,12 @@ export class GridView {
     this.state = { ...this.state, hidden: [] }
   }
 
+  /** Toggle date display for a result column. */
+  toggleDate(index: number): void {
+    const dates = this.state.dates
+    this.state = { ...this.state, dates: dates.includes(index) ? dates.filter(value => value !== index) : [...dates, index] }
+  }
+
   /** Drop every change, returning to result order and all columns. */
   reset(): void {
     this.state = EMPTY_VIEW
@@ -145,7 +152,7 @@ export class GridView {
 
   /** Whether anything deviates from the untouched view. */
   get isActive(): boolean {
-    return this.state.sort !== null || this.state.filter !== null || this.state.hidden.length > 0
+    return this.state.sort !== null || this.state.filter !== null || this.state.hidden.length > 0 || this.state.dates.length > 0
   }
 
   /**

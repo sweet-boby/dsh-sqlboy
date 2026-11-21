@@ -37,6 +37,7 @@ export interface HeaderDeps {
   readonly filtered: boolean
   /** Column width in pixels, already resolved by the panel. */
   readonly width: number
+  readonly dateToggle: { readonly active: boolean; readonly zone: string; readonly run: () => void } | undefined
   /**
    * The reader asked for this column's menu.
    * @param index - column index.
@@ -115,6 +116,18 @@ export function buildHeaderCell(
   }
   main.addEventListener('click', () => { deps.onOpen(index, cell) })
   cell.append(main)
+
+  const date = deps.dateToggle
+  if (date !== undefined) {
+    const toggle = document.createElement('button')
+    toggle.type = 'button'
+    toggle.className = 'dsb-action dsb-date-toggle'
+    toggle.textContent = date.active ? d.showTimestamp : d.showDateTime
+    toggle.title = `${toggle.textContent} · ${columnName} · ${date.zone}`
+    toggle.setAttribute('aria-label', toggle.title)
+    toggle.addEventListener('click', date.run)
+    cell.append(toggle)
+  }
 
   const grip = document.createElement('span')
   grip.className = 'dsb-th-grip'

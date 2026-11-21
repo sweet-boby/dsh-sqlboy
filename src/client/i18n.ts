@@ -15,14 +15,14 @@ export type CopyKey =
   | 'cellDetail' | 'statements' | 'toolUnavailable' | 'readOnlyBlocked' | 'emptySql'
   | 'tooManyStatements' | 'cancelled' | 'gatewayError' | 'unauthorized' | 'statementLimit'
   | 'needsDatabase' | 'unknownTable' | 'raggedRows' | 'truncatedCells'
-  | 'selection' | 'multiStatementHint' | 'columnInfo' | 'columnMenuTitle' | 'columnName'
+  | 'runStatement' | 'ambiguousSelection' | 'selection' | 'multiStatementHint' | 'columnInfo' | 'columnMenuTitle' | 'columnName'
   | 'columnType' | 'columnComment' | 'columnNullable' | 'columnPrimary' | 'columnSource'
   | 'yes' | 'no' | 'copyColumnName' | 'copyColumnValues' | 'sortAsc' | 'sortDesc' | 'sortClear'
   | 'filterColumn' | 'filterApply' | 'filterClear' | 'hideColumn' | 'showAllColumns'
-  | 'resetView' | 'filterSummary' | 'hiddenSummary' | 'resizeHint' | 'emptyComment'
+  | 'showDateTime' | 'showTimestamp' | 'resetView' | 'filterSummary' | 'hiddenSummary' | 'resizeHint' | 'emptyComment'
   | 'copyColumnComment' | 'catalogFailed' | 'catalogStale'
   | 'edit' | 'showOriginal' | 'editing' | 'modified' | 'revert' | 'editHint' | 'originalHint'
-  | 'searchDatabases' | 'noMatchingDatabases'
+  | 'searchConnections' | 'noMatchingConnections' | 'searchDatabases' | 'noMatchingDatabases'
   | 'loadingTargets' | 'loadingDatabases' | 'resultView' | 'copyFormat' | 'copyFailed' | 'noRows' | 'cancelledHint'
   | 'revertHint' | 'editorLabel' | 'editorHint' | 'completionNeedsDatabase'
 
@@ -35,12 +35,16 @@ const ZH: Record<CopyKey, string> = {
   noRows: '没有匹配的记录',
   cancelledHint: '已停止等待结果；数据库端可能仍在执行。',
   run: '运行',
-  runSelection: '运行选中',
+  runSelection: '运行选中语句',
+  runStatement: '运行第 {number} 条语句',
+  ambiguousSelection: '无法定位到单条语句，请只选中一条 SQL 的一部分',
   running: '执行中…',
   cancel: '取消',
   connection: '连接',
   database: '数据库',
   defaultDatabase: '连接默认库',
+  searchConnections: '搜索连接名称或主机地址',
+  noMatchingConnections: '没有匹配的连接',
   searchDatabases: '搜索数据库',
   noMatchingDatabases: '没有匹配的数据库',
   noConnections: '没有可用连接',
@@ -63,7 +67,7 @@ const ZH: Record<CopyKey, string> = {
   json: 'JSON',
   raw: '原始',
   notRun: '未运行',
-  runHint: '⌘/Ctrl + Enter；选中一段文本则只运行选中部分',
+  runHint: '⌘/Ctrl + Enter；只选中一条 SQL 的一部分即可运行整条',
   close: '关闭',
   cellDetail: '单元格内容',
   statements: '条语句',
@@ -80,7 +84,7 @@ const ZH: Record<CopyKey, string> = {
   raggedRows: '有行的列数和表头不一致（单元格里含 | 或换行），已按原样展开',
   truncatedCells: '{count} 个单元格超过 transport 上限被截断',
   selection: '选中',
-  multiStatementHint: '本块有多条语句：用鼠标选中一条再运行',
+  multiStatementHint: '本块有多条语句：点行首运行按钮，或选中一条语句的一部分',
   columnInfo: '列信息',
   columnMenuTitle: '列信息与操作',
   columnName: '列名',
@@ -101,6 +105,8 @@ const ZH: Record<CopyKey, string> = {
   filterClear: '清除筛选',
   hideColumn: '隐藏此列',
   showAllColumns: '显示全部列',
+  showDateTime: '转日期',
+  showTimestamp: '看原值',
   resetView: '重置视图',
   filterSummary: '筛选中 {shown}/{total} 行',
   hiddenSummary: '已隐藏 {count} 列',
@@ -131,12 +137,16 @@ const EN: Record<CopyKey, string> = {
   noRows: 'No matching rows',
   cancelledHint: 'Stopped waiting for results; the database may still be running the query.',
   run: 'Run',
-  runSelection: 'Run selection',
+  runSelection: 'Run selected statement',
+  runStatement: 'Run statement {number}',
+  ambiguousSelection: 'Could not identify one statement. Select text within one SQL statement.',
   running: 'Running…',
   cancel: 'Cancel',
   connection: 'Connection',
   database: 'Database',
   defaultDatabase: 'Connection default',
+  searchConnections: 'Search by name or host',
+  noMatchingConnections: 'No matching connections',
   searchDatabases: 'Search databases',
   noMatchingDatabases: 'No matching databases',
   noConnections: 'No connections',
@@ -159,7 +169,7 @@ const EN: Record<CopyKey, string> = {
   json: 'JSON',
   raw: 'Raw',
   notRun: 'Not run',
-  runHint: '⌘/Ctrl + Enter; with text selected, only the selection runs',
+  runHint: '⌘/Ctrl + Enter; select part of one SQL statement to run it',
   close: 'Close',
   cellDetail: 'Cell content',
   statements: 'statements',
@@ -176,7 +186,7 @@ const EN: Record<CopyKey, string> = {
   raggedRows: 'Some rows do not match the header width (a cell held | or a newline); shown as-is',
   truncatedCells: '{count} cells were cut at the transport limit',
   selection: 'selection',
-  multiStatementHint: 'This block holds several statements — select one with the mouse',
+  multiStatementHint: 'This block holds several statements — use a line run button or select part of one statement',
   columnInfo: 'Column info',
   columnMenuTitle: 'Column info and actions',
   columnName: 'Name',
@@ -197,6 +207,8 @@ const EN: Record<CopyKey, string> = {
   filterClear: 'Clear filter',
   hideColumn: 'Hide this column',
   showAllColumns: 'Show all columns',
+  showDateTime: 'To date',
+  showTimestamp: 'Raw value',
   resetView: 'Reset view',
   filterSummary: 'Filtered {shown}/{total} rows',
   hiddenSummary: '{count} columns hidden',

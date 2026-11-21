@@ -4,7 +4,7 @@
  *
  * The card owns only its own DOM and one in-flight request; the conversation
  * itself (the Host's code block) is never rewritten. A mouse selection inside
- * that block narrows the run to the selected statements. Edit mode hides the
+ * that block narrows the run to one complete statement. Edit mode hides the
  * block behind an editor seeded with its SQL; while it is open the draft is what
  * runs, and switching back shows the reply's original text again with the draft
  * kept for the next edit.
@@ -19,7 +19,7 @@ import type { Root } from 'react-dom/client'
 import { CardView } from './card-view.js'
 import type { ConnectionTarget } from '../domain/result-set.js'
 import { isDraftModified } from '../domain/sql-draft.js'
-import { pickRunSql } from '../domain/sql-selection.js'
+import { statementForSelection, statementRanges } from '../domain/statement-ranges.js'
 import { extractTableRefs } from '../domain/sql-table.js'
 import { classifySql } from '../domain/statement.js'
 import type { RunnerConfig } from '../wire.js'
@@ -32,7 +32,8 @@ import { ResultPanel } from './grid.js'
 import type { GridCopy } from './grid.js'
 import { failureDetail, failureHeadline, failureHint } from './i18n.js'
 import { createDatabasePrefs } from './prefs.js'
-import { readSelectionSql } from './selection.js'
+import { readSourceSelection } from './selection.js'
+import { OriginalStatementButtons } from './statement-buttons.js'
 
 /** Everything a card needs from the mount. */
 export interface CardDeps {
@@ -78,6 +79,10 @@ export class SqlCard {
   private loadingDatabases = false
   private sql: string
   private selection: string | null = null
+  private selectionBlocked = false
+  private readonly originalButtons: OriginalStatementButtons
+  private originalRangeCache: { source: string; ranges: ReturnType<typeof statementRanges> } | null = null
+  private rangeCache: { source: string; ranges: ReturnType<typeof statementRanges> } | null = null
   /** Edited copy of the block; null until the reader first opens the editor. */
   private draft: string | null = null
   private controller: AbortController | null = null
@@ -98,6 +103,7 @@ export class SqlCard {
     this.root.dataset.dshSqlRunner = 'card'
     this.react = createRoot(this.root)
     this.panel = new ResultPanel(deps.copy)
+    this.originalButtons = new OriginalStatementButtons(fence.card, deps.copy.dictionary.runStatement, sql => { if (!this.open) void this.run(sql) })
     this.attach()
     this.render()
     void this.fillConnections()
@@ -116,6 +122,7 @@ export class SqlCard {
   }
 
   private readonly onShortcut = (event: KeyboardEvent): void => {
+    if (event.target instanceof HTMLElement && event.target.matches('.dsb-statement-run')) return
     if (event.defaultPrevented || event.isComposing || event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return
     event.preventDefault()
     void this.run()
@@ -129,11 +136,15 @@ export class SqlCard {
   private render(): void {
     const d = this.deps.copy.dictionary
     const target = this.completionTarget()
+    const original = this.fence.code.textContent ?? ''
+    const ranges = this.originalRanges(original) ?? []
+    this.originalButtons.update(this.fence.code, original, ranges, !this.canRunStatement())
+    this.editor?.refreshRunButtons()
     const modified = isDraftModified(this.draft, this.sql)
     const info = classifySql(this.effectiveSql())
     const refused = this.deps.config.readOnly && info.kind !== 'read'
     const statement = info.statements > 1 ? String(info.statements) + ' ' + d.statements : info.keyword || 'SQL'
-    const shortcutHint = this.selection === null && info.statements > 1 ? d.multiStatementHint : d.runHint
+    const shortcutHint = this.selectionBlocked ? d.ambiguousSelection : this.selection === null && info.statements > 1 ? d.multiStatementHint : d.runHint
     this.react.render(createElement(CardView, {
       copy: d,
       editorHost: this.bindEditor,
@@ -144,6 +155,7 @@ export class SqlCard {
       catalogHint: this.open && this.deps.catalog.enabled && !this.loadingDatabases && target.connectionId !== '' && target.database === null,
       label: this.fence.label ?? 'sql',
       busy: this.controller !== null,
+      selectionBlocked: this.selectionBlocked,
       loadingTargets: this.loadingTargets,
       loadingDatabases: this.loadingDatabases,
       selected: this.selection !== null,
@@ -151,9 +163,9 @@ export class SqlCard {
       database: this.database,
       targets: this.targets,
       databases: this.databases,
-      chip: statement + ' · ' + (this.deps.config.readOnly ? d.readOnly : d.writable),
+      chip: this.selectionBlocked ? d.ambiguousSelection : statement + ' · ' + (this.deps.config.readOnly ? d.readOnly : d.writable),
       chipHint: refused ? d.readOnlyBlocked : shortcutHint,
-      refused,
+      refused: refused || this.selectionBlocked,
       onShortcut: this.onShortcut,
       onRun: () => { void this.run() },
       onMode: open => { this.setMode(open) },
@@ -178,8 +190,15 @@ export class SqlCard {
    * @param fence - the freshest read of the block.
    */
   update(fence: SqlFence): void {
+    const previousCode = this.fence.code
     this.fence = fence
-    if (fence.sql === this.sql) return
+    if (fence.sql === this.sql) {
+      if (fence.code !== previousCode || this.originalRangeCache?.source !== fence.code.textContent) {
+        this.syncSelection()
+        this.render()
+      }
+      return
+    }
     // An untouched draft follows the reply; an edited one is the reader's work.
     const followsReply = !isDraftModified(this.draft, this.sql)
     this.sql = fence.sql
@@ -187,7 +206,7 @@ export class SqlCard {
       this.draft = fence.sql
       if (this.editor !== null) this.editor.text = fence.sql
     }
-    this.selection = null
+    this.syncSelection()
     this.render()
   }
 
@@ -197,10 +216,7 @@ export class SqlCard {
    */
   refreshSelection(): void {
     if (this.disposed) return
-    const selected = this.readSelection()
-    if (selected === this.selection) return
-    this.selection = selected
-    this.render()
+    if (this.syncSelection()) this.render()
   }
 
   /** Abort the in-flight run, drop the panel, and detach from the DOM. */
@@ -212,20 +228,45 @@ export class SqlCard {
     this.catalog = null
     this.hideBlock(false)
     this.fence.card.removeEventListener('keydown', this.onShortcut)
+    this.originalButtons.dispose()
     this.editor?.dispose()
     this.react.unmount()
     this.panel.dispose()
     this.root.remove()
   }
 
-  /** The source one run sends: the selection when there is one, of the draft while editing. */
   private effectiveSql(): string {
-    return pickRunSql(this.selection, this.open ? this.draft ?? this.sql : this.sql)
+    return this.selection ?? (this.open ? this.draft ?? this.sql : this.sql)
   }
 
-  /** The selection that narrows the run, read from whichever surface is showing. */
-  private readSelection(): string | null {
-    return this.open ? this.editor?.selectedText() ?? null : readSelectionSql(this.fence.code)
+  private originalRanges(source: string): ReturnType<typeof statementRanges> {
+    if (this.originalRangeCache?.source !== source) this.originalRangeCache = { source, ranges: statementRanges(source) }
+    return this.originalRangeCache.ranges
+  }
+
+  private ranges(source: string): ReturnType<typeof statementRanges> {
+    if (this.rangeCache?.source !== source) this.rangeCache = { source, ranges: statementRanges(source) }
+    return this.rangeCache.ranges
+  }
+
+  private syncSelection(): boolean {
+    const offsets = this.open ? this.editor?.selection() ?? null : readSourceSelection(this.fence.code)
+    let sql: string | null = null
+    if (offsets !== null && offsets !== 'cross-fence') {
+      const source = this.open ? this.editor?.text ?? this.sql : this.fence.code.textContent ?? ''
+      const ranges = this.open ? this.ranges(source) : this.originalRanges(source)
+      const match = ranges === null ? null : statementForSelection(ranges, offsets.from, offsets.to)
+      if (match !== null) sql = source.slice(match.from, match.to)
+    }
+    const blocked = offsets !== null && sql === null
+    const changed = sql !== this.selection || blocked !== this.selectionBlocked
+    this.selection = sql
+    this.selectionBlocked = blocked
+    return changed
+  }
+
+  private canRunStatement(): boolean {
+    return !this.disposed && this.controller === null && !this.loadingDatabases && this.connection !== ''
   }
 
   /** Switch the SQL source without losing the draft or undo history. */
@@ -237,12 +278,14 @@ export class SqlCard {
         onInput: () => { this.onDraftInput() },
         onExit: () => { this.setMode(false) },
         onRun: () => { void this.run() },
+        onRunStatement: sql => { void this.run(sql) },
+        canRunStatement: () => this.open && this.canRunStatement(),
       }, { catalog: this.deps.catalog, target: () => this.completionTarget() })
       this.draft ??= this.sql
       this.editor.text = this.draft
     }
     this.open = open
-    this.selection = open ? this.editor?.selectedText() ?? null : null
+    this.syncSelection()
     this.hideBlock(open)
     if (open) this.refreshEditorTarget()
     else this.editor?.targetChanged()
@@ -281,10 +324,9 @@ export class SqlCard {
   private onDraftInput(): void {
     if (this.disposed || this.editor === null) return
     const text = this.editor.text
-    const selection = this.editor.selectedText()
-    if (this.draft === text && this.selection === selection) return
+    const changed = this.syncSelection()
+    if (this.draft === text && !changed) return
     this.draft = text
-    this.selection = selection
     this.render()
   }
 
@@ -332,16 +374,20 @@ export class SqlCard {
   }
 
   /** Run, or cancel the run already in flight. */
-  private async run(): Promise<void> {
+  private async run(statement?: string): Promise<void> {
     if (this.controller !== null) {
-      this.controller.abort()
+      if (statement === undefined) this.controller.abort()
       return
     }
     if (this.disposed || this.loadingDatabases || this.connection === '') return
     const d = this.deps.copy.dictionary
     const connectionId = this.connection
-    this.selection = this.readSelection()
-    const sql = this.effectiveSql()
+    const selectionChanged = this.syncSelection()
+    if (statement === undefined && this.selectionBlocked) {
+      if (selectionChanged) this.render()
+      return
+    }
+    const sql = statement ?? this.effectiveSql()
     const database = this.database || null
     const controller = new AbortController()
     this.controller = controller

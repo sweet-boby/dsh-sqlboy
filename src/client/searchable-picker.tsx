@@ -1,23 +1,35 @@
 import { useId, useRef, useState } from 'react'
-import type { GridCopy } from './grid.js'
+
+interface PickerOption {
+  readonly value: string
+  readonly label: string
+  readonly detail?: string
+  readonly showOnlyWithoutSearch?: boolean
+}
 
 interface Props {
-  readonly copy: Pick<GridCopy['dictionary'], 'database' | 'defaultDatabase' | 'loadingDatabases' | 'searchDatabases' | 'noMatchingDatabases'>
-  readonly databases: readonly string[]
+  readonly label: string
+  readonly placeholder: string
+  readonly searchLabel: string
+  readonly noMatches: string
+  readonly items: readonly PickerOption[]
   readonly value: string
-  readonly loading: boolean
   readonly disabled: boolean
   onChange(value: string): void
 }
 
-/** Match a trimmed, case-insensitive fragment without changing the database names. */
-export function filterDatabases(databases: readonly string[], query: string): readonly string[] {
-  const term = query.trim().toLowerCase()
-  return term === '' ? databases : databases.filter(name => name.toLowerCase().includes(term))
+function fullLabel(item: PickerOption): string {
+  return item.detail === undefined ? item.label : `${item.label} · ${item.detail}`
 }
 
-/** A compact database control with a searchable, keyboard-selectable list. */
-export function DatabasePicker({ copy: d, databases, value, loading, disabled, onChange }: Props) {
+/** Match a trimmed fragment against the displayed name and optional endpoint. */
+export function filterPickerOptions(items: readonly PickerOption[], query: string): readonly PickerOption[] {
+  const term = query.trim().toLowerCase()
+  return term === '' ? items : items.filter(item => !item.showOnlyWithoutSearch && fullLabel(item).toLowerCase().includes(term))
+}
+
+/** Compact target control with a searchable, keyboard-selectable list. */
+export function SearchablePicker({ label, placeholder, searchLabel, noMatches, items, value, disabled, onChange }: Props) {
   const id = useId()
   const panel = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -25,10 +37,11 @@ export function DatabasePicker({ copy: d, databases, value, loading, disabled, o
   const list = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState<number | null>(null)
-  const names = filterDatabases(databases, query)
-  const options = query.trim() === '' ? ['', ...names] : names
+  const options = filterPickerOptions(items, query)
   const optionId = (index: number) => id + '-option-' + String(index)
-  const label = loading ? d.loadingDatabases : value || d.defaultDatabase
+  const selected = items.find(item => item.value === value)
+  const triggerLabel = selected?.label ?? placeholder
+  const triggerTitle = selected === undefined ? placeholder : fullLabel(selected)
   const choose = (name: string): void => {
     panel.current?.hidePopover()
     trigger.current?.focus({ preventScroll: true })
@@ -36,11 +49,11 @@ export function DatabasePicker({ copy: d, databases, value, loading, disabled, o
   }
   return <div className="dsb-db-picker">
     <button ref={trigger} type="button" className="dsb-select dsb-db-trigger" popoverTarget={id} aria-haspopup="dialog"
-      aria-label={d.database + ': ' + label} title={label} disabled={disabled}>
-      <span>{label}</span>
+      aria-label={label + ': ' + triggerLabel} title={triggerTitle} disabled={disabled}>
+      <span>{triggerLabel}</span>
       <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" fill="none" stroke="currentColor" strokeLinecap="round" /></svg>
     </button>
-    {disabled ? null : <div ref={panel} id={id} popover="auto" role="dialog" aria-label={d.database} className="dsb-db-panel"
+    {disabled ? null : <div ref={panel} id={id} popover="auto" role="dialog" aria-label={label} className="dsb-db-panel"
       onToggle={event => {
         if (event.newState === 'open') input.current?.focus({ preventScroll: true })
         else { setQuery(''); setActive(null) }
@@ -63,8 +76,8 @@ export function DatabasePicker({ copy: d, databases, value, loading, disabled, o
         if (event.key === 'Enter') {
           event.preventDefault()
           if (event.metaKey || event.ctrlKey) return
-          const name = active === null ? undefined : options[active]
-          if (name !== undefined) choose(name)
+          const item = active === null ? undefined : options[active]
+          if (item !== undefined) choose(item.value)
           return
         }
         if (options.length === 0 || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return
@@ -83,21 +96,22 @@ export function DatabasePicker({ copy: d, databases, value, loading, disabled, o
       }}>
       <input ref={input} className="dsb-db-search" type="text" role="combobox" aria-expanded="true" aria-autocomplete="list"
         aria-controls={id + '-list'} aria-activedescendant={active !== null && options[active] !== undefined ? optionId(active) : undefined}
-        aria-label={d.searchDatabases} placeholder={d.searchDatabases} autoComplete="off" spellCheck={false} value={query}
+        aria-label={searchLabel} placeholder={searchLabel} autoComplete="off" spellCheck={false} value={query}
         onChange={event => {
           const search = event.currentTarget.value
           setQuery(search)
           setActive(search.trim() === '' ? null : 0)
           if (list.current !== null) list.current.scrollTop = 0
         }} />
-      <div ref={list} id={id + '-list'} role="listbox" aria-label={d.database} className="dsb-db-list">
-        {options.map((name, index) => <div key={name} id={optionId(index)} role="option" aria-selected={name === value}
-          data-active={index === active} className="dsb-db-option" title={name || d.defaultDatabase}
-          onMouseDown={event => { event.preventDefault() }} onClick={() => { choose(name) }}>
-          <span aria-hidden="true">{name === value ? '✓' : ''}</span>{name || d.defaultDatabase}
+      <div ref={list} id={id + '-list'} role="listbox" aria-label={label} className="dsb-db-list">
+        {options.map((item, index) => <div key={item.value} id={optionId(index)} role="option" aria-selected={item.value === value}
+          data-active={index === active} className="dsb-db-option" title={fullLabel(item)}
+          onMouseDown={event => { event.preventDefault() }} onClick={() => { choose(item.value) }}>
+          <span aria-hidden="true">{item.value === value ? '✓' : ''}</span>
+          <div>{item.label}{item.detail === undefined ? null : <small>{item.detail}</small>}</div>
         </div>)}
       </div>
-      {options.length === 0 ? <div className="dsb-db-empty" role="status">{d.noMatchingDatabases}</div> : null}
+      {options.length === 0 ? <div className="dsb-db-empty" role="status">{noMatches}</div> : null}
     </div>}
   </div>
 }

@@ -26,14 +26,15 @@ import { keywordCompletionSource, MySQL } from '@codemirror/lang-sql'
 import { EditorState, Prec } from '@codemirror/state'
 import type { Extension } from '@codemirror/state'
 import {
-  drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers,
+  drawSelection, EditorView, gutter, GutterMarker, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers,
 } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import type { ColumnMeta } from '../domain/column-meta.js'
 import {
   bareTable, resolveQualifier, statementAt, tableBindings,
 } from '../domain/sql-completion.js'
-import { sliceSelection } from '../domain/sql-draft.js'
+import { statementRanges } from '../domain/statement-ranges.js'
+import { statementButton } from './statement-buttons.js'
 import type { CatalogTarget, SchemaCatalog } from './catalog.js'
 import type { CopyKey } from './i18n.js'
 
@@ -48,6 +49,8 @@ export interface EditorCallbacks {
   readonly onExit: () => void
   /** The reader pressed the run shortcut inside the editor. */
   readonly onRun: () => void
+  readonly onRunStatement: (sql: string) => void
+  readonly canRunStatement: () => boolean
 }
 
 /** Where the editor reads catalog facts from. */
@@ -169,7 +172,7 @@ export class SqlEditor {
    */
   constructor(
     host: HTMLElement,
-    dictionary: Dictionary,
+    private readonly dictionary: Dictionary,
     private readonly callbacks: EditorCallbacks,
     private readonly schema: EditorCatalog,
   ) {
@@ -177,6 +180,7 @@ export class SqlEditor {
       parent: host,
       state: EditorState.create({ doc: '', extensions: this.extensions() }),
     })
+    this.exposeRunGutter()
     this.view.contentDOM.setAttribute('aria-label', dictionary.editorLabel)
   }
 
@@ -195,15 +199,70 @@ export class SqlEditor {
     this.seeding = true
     this.view.setState(EditorState.create({ doc: text, selection: { anchor: text.length }, extensions: this.extensions() }))
     this.seeding = false
+    this.exposeRunGutter()
   }
 
-  /**
-   * The statement selected inside the editor, when there is one.
-   * @returns the selected source, or null.
-   */
-  selectedText(): string | null {
-    const range = this.view.state.selection.main
-    return sliceSelection(this.text, range.from, range.to)
+  /** Nonempty selection offsets in the draft. */
+  selection(): { from: number; to: number } | null {
+    const { from, to } = this.view.state.selection.main
+    return from === to || !this.view.state.sliceDoc(from, to).trim() ? null : { from, to }
+  }
+
+  /** Keep CodeMirror's visual line numbers hidden while exposing the run buttons. */
+  private exposeRunGutter(): void {
+    this.view.dom.querySelector('.cm-gutters-before')?.removeAttribute('aria-hidden')
+    this.view.dom.querySelector('.cm-lineNumbers')?.setAttribute('aria-hidden', 'true')
+  }
+
+  /** Update the disabled state when a connection or request changes. */
+  refreshRunButtons(): void {
+    for (const button of this.view.dom.querySelectorAll<HTMLButtonElement>('.dsb-statement-run')) {
+      button.disabled = !this.callbacks.canRunStatement()
+    }
+  }
+
+  private statementGutter(): Extension {
+    let previous: EditorState['doc'] | undefined
+    let markers = new Map<number, GutterMarker>()
+    const { callbacks, dictionary } = this
+    return gutter({
+      class: 'dsb-editor-runs',
+      lineMarkerChange: update => update.docChanged,
+      lineMarker: (view, line) => {
+        const { doc } = view.state
+        if (doc !== previous) {
+          previous = doc
+          markers = new Map()
+          const text = doc.toString()
+          const byLine = new Map<number, { sql: string; index: number }[]>()
+          const ranges = statementRanges(text) ?? []
+          ranges.forEach((range, index) => {
+            const start = doc.lineAt(range.start).from
+            const entry = { sql: text.slice(range.from, range.to), index }
+            const entries = byLine.get(start)
+            if (entries === undefined) byLine.set(start, [entry])
+            else entries.push(entry)
+          })
+          for (const [start, entries] of byLine) {
+            markers.set(start, new class extends GutterMarker {
+              toDOM(): HTMLElement {
+                const group = view.dom.ownerDocument.createElement('div')
+                for (const entry of entries) {
+                  const button = statementButton(group.ownerDocument,
+                    dictionary.runStatement.replace('{number}', String(entry.index + 1)), () => {
+                      if (view.state.doc === doc && callbacks.canRunStatement()) callbacks.onRunStatement(entry.sql)
+                    })
+                  button.disabled = !callbacks.canRunStatement()
+                  group.append(button)
+                }
+                return group
+              }
+            }())
+          }
+        }
+        return markers.get(line.from) ?? null
+      },
+    })
   }
 
   /** Focus the visible editor and measure its new layout. */
@@ -226,6 +285,7 @@ export class SqlEditor {
   /** Every CodeMirror extension; rebuilt for each seeded state. */
   private extensions(): Extension[] {
     return [
+      this.statementGutter(),
       lineNumbers(),
       highlightActiveLine(),
       highlightActiveLineGutter(),

@@ -36,8 +36,8 @@ test('only verbatim external text survives as detail', () => {
 test('selection and column copy exist in both languages', () => {
   const zh = dictionaryFor('zh')
   const en = dictionaryFor('en')
-  assert.equal(zh.runSelection, '运行选中')
-  assert.equal(en.runSelection, 'Run selection')
+  assert.equal(zh.runSelection, '运行选中语句')
+  assert.equal(en.runSelection, 'Run selected statement')
   assert.equal(zh.columnComment, '注释')
   assert.equal(en.columnComment, 'Comment')
   assert.equal(zh.resetView, '重置视图')

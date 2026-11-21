@@ -23,10 +23,39 @@ test('the editor precedes the compact run bar, and results follow it', () => {
       chip: 'SELECT · read-only', editorHost: noop, modeButton: noop, resultHost: noop,
     }))
     assert.match(html, /<section class="dsb-editor".*<div class="dsb-bar".*<\/div><div><\/div>$/)
-    assert.match(html, /<select[^>]*aria-label="Connection"/)
+    assert.match(html, /<button[^>]*aria-label="Connection: No connections"/)
     assert.match(html, /<button[^>]*aria-label="Database: Connection default"/)
     assert.match(html, open ? />Original<\/button>/ : />Edit<\/button>/)
     assert.doesNotMatch(html, open ? />Edit<\/button>/ : />Original<\/button>/)
+  }
+})
+
+test('a modified draft exposes the restore action and makes the run scope explicit', () => {
+  const html = renderToStaticMarkup(createElement(CardView, {
+    copy, open: true, modified: true, selected: true, label: 'sql', connection: 'local', database: 'analytics',
+    targets: [{ id: 'local', name: 'Local', host: 'db.example.test', port: 3306 }], databases: ['analytics'],
+    chip: 'SELECT · read-only', editorHost: noop, modeButton: noop, resultHost: noop,
+  }))
+  assert.ok(html.includes(`>${copy.modified}</span>`))
+  assert.ok(html.includes(`>${copy.revert}</button>`))
+  assert.ok(html.includes(`>${copy.runSelection}</button>`))
+  assert.ok(html.includes(`aria-label="${copy.database}: analytics"`))
+  assert.match(html, /<button[^>]*aria-haspopup="dialog"[^>]*aria-label="Connection: Local"/)
+  assert.match(html, /<button[^>]*aria-haspopup="dialog"[^>]*aria-label="Database: analytics"/)
+  assert.match(html, /role="combobox"[^>]*aria-label="Search by name or host"/)
+  assert.match(html, /role="option" aria-selected="true"[^>]*title="Local · db\.example\.test:3306"/)
+})
+
+test('an ambiguous selection disables execution but does not disable cancelling a running query', () => {
+  for (const busy of [false, true]) {
+    const html = renderToStaticMarkup(createElement(CardView, {
+      copy, busy, selectionBlocked: true, connection: 'local', database: '', targets: [], databases: [],
+      chip: copy.ambiguousSelection, editorHost: noop, modeButton: noop, resultHost: noop,
+    }))
+    const button = html.match(/<button[^>]*class="dsb-run"[^>]*>/)?.[0]
+    assert.ok(button)
+    assert.equal(button.includes('disabled'), !busy)
+    assert.ok(html.includes(copy.ambiguousSelection))
   }
 })
 

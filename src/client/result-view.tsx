@@ -30,7 +30,6 @@ export function ResultToolbar({ copy: d, ...p }: Props) {
       <strong>{p.title}</strong>
       {p.summary === '' ? null : <span>{p.summary}</span>}
     </div>
-    <span className="dsb-spacer" />
     {p.state === 'ok' ? <div className="dsb-result-actions">
       <div className="dsb-tabs" role="group" aria-label={d.resultView}>
         {VIEWS.map(([view, key]) => <button type="button" key={view} data-view={view} aria-pressed={view === p.view}
