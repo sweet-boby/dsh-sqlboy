@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { GatewayError } from '../lib/application/ports.js'
-import { DbxSqlGateway } from '../lib/infrastructure/dbx/dbx-sql-gateway.js'
+import { DbxSqlGateway, parseColumns } from '../lib/infrastructure/dbx/dbx-sql-gateway.js'
 
 const RESULT_TEXT = [
   '| id | tag |',
@@ -132,6 +132,63 @@ test('a database list rendered as bullets still decodes', async () => {
   const invoker = fakeInvoker(() => ({ ok: true, text: '连接 c1 上的库：\n- genesis\n- nova' }))
   const gateway = new DbxSqlGateway({ invoker, serverName: 'dbx' })
   assert.deepEqual(await gateway.listDatabases('c1', signal()), ['连接 c1 上的库：', 'genesis', 'nova'].slice(1))
+})
+
+// The real shape dbx_describe_table answers with.
+const DESCRIBE_TEXT = [
+  '| Column | Type | Nullable | Default | Comment |',
+  '| --- | --- | --- | --- | --- |',
+  '| id (PK) | bigint(20) | NO |  | 主键ID |',
+  '| account_id | varchar(50) | NO |  | 广告账户id |',
+  '| extra | json | YES |  | 额外信息 |',
+  '(3 rows, 18ms)',
+].join('\n')
+
+test('describing a table asks the catalog for the bare name and its schema', async () => {
+  const invoker = fakeInvoker(() => ({ ok: true, text: DESCRIBE_TEXT }))
+  const gateway = new DbxSqlGateway({ invoker, serverName: 'dbx' })
+  await gateway.describeTable(
+    { connectionId: 'c1', database: 'nova', table: { schema: 'genesis', table: 'media_ad_account', qualified: 'genesis.media_ad_account' } },
+    signal(),
+  )
+  assert.equal(invoker.calls[0].name, 'mcp__dbx__dbx_describe_table')
+  assert.deepEqual(invoker.calls[0].arguments, { connection_id: 'c1', table: 'media_ad_account', database: 'genesis' })
+})
+
+test('an unqualified table falls back to the database the run used', async () => {
+  const invoker = fakeInvoker(() => ({ ok: true, text: DESCRIBE_TEXT }))
+  const gateway = new DbxSqlGateway({ invoker, serverName: 'dbx' })
+  await gateway.describeTable(
+    { connectionId: 'c1', database: 'genesis', table: { schema: null, table: 'media_ad_account', qualified: 'media_ad_account' } },
+    signal(),
+  )
+  assert.equal(invoker.calls[0].arguments.database, 'genesis')
+})
+
+test('a described table becomes column facts, primary key and nullability included', async () => {
+  const invoker = fakeInvoker(() => ({ ok: true, text: DESCRIBE_TEXT }))
+  const gateway = new DbxSqlGateway({ invoker, serverName: 'dbx' })
+  const columns = await gateway.describeTable(
+    { connectionId: 'c1', database: null, table: { schema: null, table: 't', qualified: 'genesis.t' } },
+    signal(),
+  )
+  assert.deepEqual(columns[0], {
+    name: 'id',
+    type: 'bigint(20)',
+    nullable: false,
+    defaultValue: null,
+    comment: '主键ID',
+    primaryKey: true,
+    table: 'genesis.t',
+  })
+  assert.equal(columns[1].nullable, false)
+  assert.equal(columns[1].primaryKey, false)
+  assert.equal(columns[2].nullable, true)
+})
+
+test('a response with no column list describes nothing', async () => {
+  assert.deepEqual(parseColumns(null, 't'), [])
+  assert.deepEqual(parseColumns({ header: ['Column'], rows: [], rowCount: 0, serverMs: null, ragged: false, truncatedCells: 0, affectedRows: null, messages: [] }, 't'), [])
 })
 
 test('listing without a connection id never calls the database', async () => {

@@ -213,11 +213,26 @@ function mountRunner(language: string): () => void {
   })
   observer.observe(document.body, { childList: true, subtree: true, characterData: true })
 
+  // One selection watcher for every card: a reader dragging across a statement
+  // changes which source each card would run, and per-card listeners would be
+  // one document listener per code block.
+  let selectionQueued = false
+  const onSelectionChange = (): void => {
+    if (selectionQueued) return
+    selectionQueued = true
+    window.requestAnimationFrame(() => {
+      selectionQueued = false
+      for (const instance of cards.values()) instance.refreshSelection()
+    })
+  }
+  document.addEventListener('selectionchange', onSelectionChange)
+
   for (const card of Array.from(document.querySelectorAll<HTMLElement>(CARD_SELECTOR))) pending.add(card)
   flush()
 
   return () => {
     observer.disconnect()
+    document.removeEventListener('selectionchange', onSelectionChange)
     for (const timer of timers.values()) window.clearTimeout(timer)
     timers.clear()
     for (const instance of cards.values()) instance.dispose()

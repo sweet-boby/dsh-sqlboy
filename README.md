@@ -29,10 +29,10 @@
 
 | 层 | 目录 | 职责 | 不知道什么 |
 | --- | --- | --- | --- |
-| domain | `src/domain/` | `SQL_LANGUAGES` 与嗅探、语句分类（read/write/ddl/session）、结果集与失败码 | 不知道谁执行、怎么传输 |
-| application | `src/application/` | `ExecuteSql`（只读策略、行数上限、语句数上限、计时、失败归类）、`ListTargets`、端口定义 | 不知道 cordis / fetch / MCP |
+| domain | `src/domain/` | `SQL_LANGUAGES` 与嗅探、语句分类（read/write/ddl/session）、结果集与失败码、语句里的表引用（`sql-table.ts`）、选中文本规则（`sql-selection.ts`）、列元信息类型（`column-meta.ts`） | 不知道谁执行、怎么传输 |
+| application | `src/application/` | `ExecuteSql`（只读策略、行数上限、语句数上限、计时、失败归类）、`ListTargets`、`DescribeColumns`（按语句里的表查目录）、端口定义 | 不知道 cordis / fetch / MCP |
 | infrastructure | `src/infrastructure/` | `DbxSqlGateway`（MCP 工具调用 + Markdown 解析）、`createToolInvoker`（`ctx.tools` 适配）、`registerRoutes`（HTTP + 鉴权） | 不知道 UI |
-| presentation | `src/client/` | 代码块探测、执行卡、结果面板（网格/JSON/文本 + 复制格式） | 不知道数据库怎么连 |
+| presentation | `src/client/` | 代码块探测、选中读取、执行卡、结果面板（带类型/注释的网格、列菜单、排序/筛选、JSON/文本、复制格式） | 不知道数据库怎么连 |
 
 端口（seam）只有三个，换实现不动上层：
 
@@ -88,11 +88,61 @@ DBX 的连接默认**没有绑定库**（`database: null`），而 `dbx_execute_
 - 真的没选库时，`1046` / `1146` 的原文照旧透出，但同时给一句中文提示（"先在上面的下拉里选一个库" /
   "表不在当前库里"），见 `i18n.ts` 的 `failureHint`。
 
+## 一个块里多条语句：选中哪条跑哪条
+
+DBX 的编辑器里，有选中就执行选中、没有选中就执行光标所在的语句。这个插件不能给宿主的 `<pre>`
+加光标，但**鼠标选中**是同样清晰的意图表达：
+
+```
+[运行选中] [连接 ▾] [库 ▾]  选中 · SELECT · 只读
+```
+
+- 选中范围必须落在**本代码块内**（跨块或跨消息的选中不算，避免误跑别人的 SQL）；
+- 选中时按钮变成「运行选中」，chip 前面多一个「选中」，语句分类也按选中内容重算；
+- 读取方式跟着宿主的渲染走（`ui-primitives/src/markdown/CodeBlock.tsx` 把每行渲染成 `<span class="line">`）：
+  按行重建选中的文本，所以从半行开始、到半行结束的选中也只包含真正选中的部分；
+- 按钮 `mousedown` 被 `preventDefault`，点按钮不会丢失选中；
+- 全文档只有一个 `selectionchange` 监听（`client/index.ts`，rAF 合并），不是每张卡一个。
+
+## 列信息：类型与注释
+
+结果值走的是 Markdown 文本，**类型和注释不在里面**。所以插件在结果落地之后，再问一次目录：
+把语句里的表名（`FROM` / `JOIN` / `UPDATE` / `INTO` 后第一个标识符，最多 4 张）交给
+`mcp__dbx__dbx_describe_table`，拿回 `Column | Type | Nullable | Default | Comment`，按**列名小写**匹配到结果列上
+（两张表有同名列时先出现的表胜出，菜单里会标明来源表，这和 DBX 的
+`resolveDataGridColumnsByResultIndex` 是同一套规则）。
+
+这一步是**尽力而为**：查不到表、语句里没有表名、被取消，都只是让表头没有类型行 —— 不会让已经拿到的行消失。
+
+表头因此变成三行，和 DBX 的 `DataGridColumnHeader` 对齐：
+
+```
+order_id  ┃ PK          ← 名称 + 主键徽标（describe 里的 "(PK)"）
+varchar(32)            ← 类型
+订单号                  ← 注释
+```
+
+点表头任意位置打开**列菜单**（同样受 `DataGrid` 那张表头菜单的启发）：
+
+| 区域 | 内容 |
+| --- | --- |
+| 列信息 | 列名（可复制）、类型、注释（可复制）、可空、主键、来源表 |
+| 操作 | 复制列名 / 复制整列、升序、降序、清除排序、隐藏此列、显示全部列 |
+| 筛选 | 输入子串回车过滤（大小写不敏感，`NULL` 也能按名字筛到） |
+
+再加两处表头交互：拖动列右边缘**调整列宽**、双击**自适应**；结果头部有「列信息」开关（关掉只留列名，
+省空间）和「重置视图」按钮。
+
+排序、筛选、隐藏列都是**视图状态**（`client/grid-view.ts`），不改结果本身：复制永远复制你看到的那份，
+排序不会重排底层行，`NULL` 在升序和降序里都排最后。
+
 ## 安全模型
 
 - 默认 `readOnly: true`：只有 read 类语句（SELECT / WITH / SHOW / EXPLAIN…）能到数据库；
   write / ddl / session 在用例层就被拒绝，**不会**触发任何工具调用。
-- `maxStatements` 默认 1，避免一次点出多条语句、结果只解析第一张表。
+- `maxStatements` 默认 1：一次只放一条语句（结果只解析第一张表）。多个语句的块要靠**选中**来挑一条，
+  拒绝时给的提示就是这句话。
+- 列目录查询（`/columns`）只读、只发 `dbx_describe_table`，最多 4 张表，可以用 `columnMetadata: false` 关掉。
 - HTTP 面：每次启动随机 token（`GET /config.json` 同源可读，跨站读不到），POST 还要 Origin 与 Host 一致；
   没有 token 直接 403（已验证）。
 - 仍然建议只在本机 loopback 使用：能打开这个 Web UI 的人就能跑 SELECT。
@@ -135,6 +185,7 @@ dsh plugin --profile web remove dsh-sqlboy
     maxRows: 100
     readOnly: true
     maxStatements: 1
+    columnMetadata: true   # 关掉就不查列类型/注释，也不调 describe_table
     defaultConnectionId: null
     defaultDatabase: null
 ```
@@ -145,7 +196,7 @@ dsh plugin --profile web remove dsh-sqlboy
 cd /Users/staff/myProject/dsh-sqlboy
 npm install          # esbuild + typescript
 npm run build        # lib/index.js（Host，逐文件 ESM）+ lib/client.js（浏览器，ModuleLoader 包装）
-npm test             # node --test：71 个用例（见下）
+npm test             # node --test：108 个用例（见下）
 npm run test:coverage # 同上，带覆盖率
 npm run check        # tsc --noEmit
 npm run lint         # eslint（flat config：类型 import、no-any、行尾、禁 as unknown）
@@ -164,8 +215,12 @@ npm run build        # 改完源码重新构建（profile 是 link: 安装，构
 | 文件 | 覆盖什么 |
 | --- | --- |
 | `markdown-table.test.mjs` | 解析器；夹具是从 `dbx_execute_query` **原样抓的真实输出**：行数行、单元格里的 `|`、单元格里的换行、截断标记、server messages、affected rows |
-| `routes.test.mjs` | 四条 HTTP 路由，跑在真实 `node:http` 上：token 校验、Origin 校验、方法校验、坏 body、404/405/502、取消传播，以及**回归用例**「请求体读完不会把执行误判为取消」 |
-| `dbx-gateway.test.mjs` | 工具名 `mcp__dbx__*`、`database` 省略规则、`cell_char_limit`、ragged/truncated 透传、失败码透传 |
+| `routes.test.mjs` | 五条 HTTP 路由，跑在真实 `node:http` 上：token 校验、Origin 校验、方法校验、坏 body、404/405/502、取消传播，以及**回归用例**「请求体读完不会把执行误判为取消」 |
+| `dbx-gateway.test.mjs` | 工具名 `mcp__dbx__*`、`database` 省略规则、`cell_char_limit`、ragged/truncated 透传、失败码透传、`describe_table` 的参数与目录解析（`(PK)` 后缀、YES/NO、空默认值） |
+| `sql-table.test.mjs` | 语句里的表引用：FROM/JOIN/UPDATE/INTO、`db.t` 与反引号/双引号/方括号、派生表与表函数不算表、注释和字符串里的 `FROM` 不算表、去重与上限 |
+| `sql-selection.test.mjs` | 选中规则：多行拼接、半行选中、空白选中等于没选中、有选中用选中没有用整块 |
+| `grid-view.test.mjs` | 视图状态：数值/文本排序、升序降序都让 NULL 最后、排序不改原数组、子串筛选、隐藏列与重置 |
+| `describe-columns.test.mjs` | 目录用例：按语句里的表逐个查、同名列先到先得、查不到的表不影响其它列、关闭开关与无表语句都不发请求、表数量上限、取消后不再发下一次 |
 | `execute-sql.test.mjs` | 只读闸门、语句数上限、行数夹取、计时与失败归类 |
 | `statement.test.mjs` | 语句分类（`WITH … INSERT` 是写、注释剥离、多语句计数） |
 | `format.test.mjs` | TSV / JSON / Markdown / VALUES 四种复制格式，含 NULL、含 `|`、含 tab、含引号、超宽行 |
@@ -180,7 +235,14 @@ npm run build        # 改完源码重新构建（profile 是 link: 安装，构
 
 已验证（本机）：
 
-- Host 半启动、四条路由注册成功；`/config.json`、`/connections` 返回真实 DBX 连接列表；
+- Host 半启动、五条路由注册成功；`/config.json`、`/connections` 返回真实 DBX 连接列表；
+- **列目录真实跑通**：POST `/columns` 带 `media_ad_account` 的 SQL，返回
+  `id / bigint(20) / 主键ID / primaryKey=true`、`sync_at / int(11) / 后台用户表 id-负责人` 等真实类型与注释
+  （独立 3199 实例上验证）；
+- 选中执行与列菜单在 harness 里验证：选中第二个语句后按钮变「运行选中」、chip 变「选中 · SELECT · 只读」，
+  表头三行（名称/类型/注释）加 PK 徽标，列菜单里的列信息与操作齐全（`harness/harness.png`）；
+- 宿主确实把每行渲染成 `<span class="line">`（`packages/client/ui-primitives/src/markdown/CodeBlock.tsx`），
+  选中读取按行重建，与 harness 一致；
 - 执行链路真的走到了 `ctx.tools.execute` → `mcp__dbx__dbx_execute_query`（返回的是 DBX 的驱动报错原文，
   说明参数与解析都通了，只是那四个 RDS 从当前网络连不上，握手被断开）；
 - 只读闸门在用例层拦住 `DELETE`，未触发工具调用；
@@ -196,12 +258,14 @@ npm run build        # 改完源码重新构建（profile 是 link: 安装，构
 未验证：
 
 - 在**真实对话**里点运行的端到端（需要一次模型回复；宿主重启后即可自己点一次）；
-- 成功的真实结果表（当前四个连接都连不上：`connection closed`，通常是 RDS 白名单没放行当前出口 IP）。
+- 在真实 GUI 里用鼠标划选的实际手感（harness 里是按行构造的选中）；
+- MySQL 之外的连接类型（StarRocks/ADB）的 describe 输出差异 —— 解析器按 MySQL 的
+  `Column | Type | Nullable | Default | Comment` 写，换引擎要看实际表头。
 
 ## 路线图
 
 1. **阶段 2：DSH 直连数据库**。新增 `DirectMysqlGateway implements SqlGateway`，用 `mysql2`/驱动返回带类型的行；
    连接信息从 DSH 自己的凭据存储读，不再依赖 DBX 桌面版与 MCP 子进程。
-2. 结果网格补齐 DBX `DataGrid` 能力：列宽拖拽、排序/过滤、行详情、按列类型着色、导出 CSV。
-3. 语句级拆分：一个代码块多条语句时按语句分页展示各自结果（现在默认拒绝，`maxStatements` 调大也只解析第一张表）。
+2. 结果网格继续对齐 DBX `DataGrid`：按列类型着色、固定首列、导出 CSV、单元格内 `JSON` 展开视图。
+3. 语句级拆分：一个代码块多条语句时按语句分页展示各自结果（现在靠选中来挑一条，`maxStatements` 调大也只解析第一张表）。
 4. 可选：把执行结果作为观测写回会话（`Model-visible ⟺ logged` 需要新增 session event），让模型看到自己 SQL 的真实返回。

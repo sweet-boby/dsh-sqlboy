@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { DescribeColumns } from '../lib/application/describe-columns.js'
+import { GatewayError } from '../lib/application/ports.js'
+
+const column = (name, table = 'genesis.t') => ({
+  name,
+  type: 'varchar(50)',
+  nullable: false,
+  defaultValue: null,
+  comment: name + ' comment',
+  primaryKey: false,
+  table,
+})
+
+const signal = () => new AbortController().signal
+
+/** A catalog that answers by table name and records what it was asked. */
+function fakeGateway(answer) {
+  const asked = []
+  return {
+    asked,
+    async describeTable(command) {
+      asked.push(command)
+      return answer(command)
+    },
+  }
+}
+
+const policy = { enabled: true, maxTables: 4 }
+
+test('every table the statement names is described, in statement order', async () => {
+  const gateway = fakeGateway(command => [column(command.table.table + '_a')])
+  const columns = await new DescribeColumns(gateway, policy).run(
+    { sql: 'SELECT * FROM a JOIN b ON a.id = b.id', connectionId: 'c1', database: 'genesis' },
+    signal(),
+  )
+  assert.deepEqual(gateway.asked.map(command => command.table.table), ['a', 'b'])
+  assert.deepEqual(columns.map(entry => entry.name), ['a_a', 'b_a'])
+})
+
+test('two tables sharing a column name keep the first one named', async () => {
+  const gateway = fakeGateway(command => [column('id', command.table.qualified)])
+  const columns = await new DescribeColumns(gateway, policy).run(
+    { sql: 'SELECT * FROM a JOIN b ON a.id = b.id', connectionId: 'c1', database: null },
+    signal(),
+  )
+  assert.equal(columns.length, 1)
+  assert.equal(columns[0].table, 'a')
+})
+
+test('a table the catalog cannot answer costs nothing', async () => {
+  const gateway = {
+    async describeTable(command) {
+      if (command.table.table === 'ghost') throw new GatewayError('gateway-error', "Table 'ghost' doesn't exist")
+      return [column('id', command.table.qualified)]
+    },
+  }
+  const columns = await new DescribeColumns(gateway, policy).run(
+    { sql: 'SELECT * FROM ghost JOIN b ON 1 = 1', connectionId: 'c1', database: null },
+    signal(),
+  )
+  assert.deepEqual(columns.map(entry => entry.name), ['id'])
+})
+
+test('a disabled policy and a statement with no table both stay offline', async () => {
+  const gateway = fakeGateway(() => [])
+  const off = await new DescribeColumns(gateway, { enabled: false, maxTables: 4 }).run(
+    { sql: 'SELECT * FROM a', connectionId: 'c1', database: null },
+    signal(),
+  )
+  const none = await new DescribeColumns(gateway, policy).run(
+    { sql: 'SELECT 1', connectionId: 'c1', database: null },
+    signal(),
+  )
+  assert.deepEqual(off, [])
+  assert.deepEqual(none, [])
+  assert.equal(gateway.asked.length, 0)
+})
+
+test('the table ceiling bounds how many lookups a wide join costs', async () => {
+  const gateway = fakeGateway(command => [column(command.table.table)])
+  await new DescribeColumns(gateway, { enabled: true, maxTables: 1 }).run(
+    { sql: 'SELECT * FROM a JOIN b ON 1 = 1 JOIN c ON 1 = 1', connectionId: 'c1', database: null },
+    signal(),
+  )
+  assert.equal(gateway.asked.length, 1)
+})
+
+test('cancellation stops before the next lookup', async () => {
+  const controller = new AbortController()
+  const gateway = {
+    async describeTable() {
+      controller.abort()
+      return [column('id')]
+    },
+  }
+  const columns = await new DescribeColumns(gateway, policy).run(
+    { sql: 'SELECT * FROM a JOIN b ON 1 = 1', connectionId: 'c1', database: null },
+    controller.signal,
+  )
+  assert.equal(columns.length, 1)
+})

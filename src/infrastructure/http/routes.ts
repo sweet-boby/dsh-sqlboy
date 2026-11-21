@@ -1,5 +1,5 @@
 /**
- * HTTP face of the Host half: four exact routes on the DSH web server, each
+ * HTTP face of the Host half: five exact routes on the DSH web server, each
  * translating a request into one application call.
  *
  * Security posture: the routes live on the same origin as the DSH Web UI, so
@@ -16,13 +16,15 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { SqlFailure } from '../../domain/result-set.js'
+import type { DescribeColumns } from '../../application/describe-columns.js'
 import type { ExecuteSql } from '../../application/execute-sql.js'
 import type { ListTargets } from '../../application/list-targets.js'
 import {
-  CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, TOKEN_HEADER,
+  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, TOKEN_HEADER,
 } from '../../wire.js'
 import type {
-  ConnectionsPayload, DatabasesPayload, ExecutePayload, ExecuteRequestBody, RunnerConfig,
+  ColumnsPayload, ColumnsRequestBody, ConnectionsPayload, DatabasesPayload, ExecutePayload,
+  ExecuteRequestBody, RunnerConfig,
 } from '../../wire.js'
 
 /** Largest request body this route accepts, in bytes. */
@@ -53,6 +55,8 @@ export interface RouteDeps {
   readonly executeSql: ExecuteSql
   /** Listing use case. */
   readonly listTargets: ListTargets
+  /** Catalog lookup that enriches result headers. */
+  readonly describeColumns: DescribeColumns
   /** Bootstrap facts, including the request token. */
   readonly config: RunnerConfig
 }
@@ -60,7 +64,7 @@ export interface RouteDeps {
 /**
  * Register every route and return one disposer.
  * @param deps - server, use cases, and bootstrap facts.
- * @returns a function removing all four routes.
+ * @returns a function removing every route.
  */
 export function registerRoutes(deps: RouteDeps): () => void {
   const disposers = [
@@ -89,6 +93,25 @@ export function registerRoutes(deps: RouteDeps): () => void {
           ? { ok: true, databases: outcome.databases }
           : { ok: false, failure: outcome.failure }
         writeJson(res, outcome.ok ? 200 : 502, payload)
+      })
+    } }),
+    deps.server.register({ kind: 'exact', path: COLUMNS_PATH, handler: (req, res) => {
+      if (!allowMethod(req, res, ['POST'])) return
+      if (!authorized(req, deps.config.token) || !sameOrigin(req)) return deny(res)
+      void withCancellation(res, async signal => {
+        let body: ColumnsRequestBody
+        try {
+          body = parseColumnsBody(await readBody(req))
+        } catch (error) {
+          writeFailure(res, 400, { code: 'gateway-error', detail: error instanceof Error ? error.message : '' })
+          return
+        }
+        const columns = await deps.describeColumns.run(
+          { sql: body.sql, connectionId: body.connectionId, database: body.database },
+          signal,
+        )
+        const payload: ColumnsPayload = { ok: true, columns }
+        writeJson(res, 200, payload)
       })
     } }),
     deps.server.register({ kind: 'exact', path: EXECUTE_PATH, handler: (req, res) => {
@@ -205,6 +228,18 @@ function parseExecuteBody(text: string): ExecuteRequestBody {
   if (database !== null && typeof database !== 'string') throw new Error('database must be a string or null')
   if (maxRows !== null && typeof maxRows !== 'number') throw new Error('maxRows must be a number or null')
   return { sql, connectionId, database, maxRows }
+}
+
+/** Validate the columns body at the HTTP boundary. */
+function parseColumnsBody(text: string): ColumnsRequestBody {
+  const parsed: unknown = JSON.parse(text)
+  if (typeof parsed !== 'object' || parsed === null) throw new Error('expected a JSON object')
+  const record = parsed as Record<string, unknown>
+  const { sql, connectionId, database } = record
+  if (typeof sql !== 'string' || sql.length === 0) throw new Error('sql must be a non-empty string')
+  if (typeof connectionId !== 'string' || connectionId.length === 0) throw new Error('connectionId is required')
+  if (database !== null && typeof database !== 'string') throw new Error('database must be a string or null')
+  return { sql, connectionId, database }
 }
 
 /** Write one classified failure. */

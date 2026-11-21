@@ -7,10 +7,11 @@
  */
 
 import {
-  CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, TOKEN_HEADER,
+  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, TOKEN_HEADER,
 } from '../wire.js'
 import type {
-  ConnectionsPayload, DatabasesPayload, ExecutePayload, ExecuteRequestBody, RunnerConfig,
+  ColumnsPayload, ColumnsRequestBody, ConnectionsPayload, DatabasesPayload, ExecutePayload,
+  ExecuteRequestBody, RunnerConfig,
 } from '../wire.js'
 
 /** Cached bootstrap facts for this page; a reload re-reads the token. */
@@ -62,6 +63,24 @@ export async function listDatabases(connectionId: string): Promise<DatabasesPayl
   const url = DATABASES_PATH + '?connectionId=' + encodeURIComponent(connectionId)
   const response = await fetch(url, { credentials: 'same-origin', headers: await authorizedHeaders() })
   return await response.json() as DatabasesPayload
+}
+
+/**
+ * Ask the Host which columns the statement's tables declare.
+ * @param body - executed source and its target.
+ * @param signal - cancellation when the card is disposed or runs again.
+ * @returns the catalog entries, possibly empty.
+ */
+export async function describeColumns(body: ColumnsRequestBody, signal: AbortSignal): Promise<ColumnsPayload> {
+  const headers = { ...await authorizedHeaders(), 'content-type': 'application/json' }
+  const response = await fetch(COLUMNS_PATH, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers,
+    body: JSON.stringify(body),
+    signal,
+  })
+  return await response.json() as ColumnsPayload
 }
 
 /**

@@ -3,21 +3,24 @@
  * action, and the result panel.
  *
  * The card owns only its own DOM and one in-flight request; the conversation
- * itself (the Host's code block) is left untouched and stays visible.
+ * itself (the Host's code block) is left untouched and stays visible. A mouse
+ * selection inside that block narrows the run to the selected statements.
  *
  * @module dsh-sqlboy/client/card
  */
 
 import type { ConnectionTarget } from '../domain/result-set.js'
+import { pickRunSql } from '../domain/sql-selection.js'
 import { classifySql } from '../domain/statement.js'
 import type { RunnerConfig } from '../wire.js'
 import type { ConnectionsPayload } from '../wire.js'
-import { executeSql, listDatabases } from './api.js'
+import { describeColumns, executeSql, listDatabases } from './api.js'
 import type { SqlFence } from './detect.js'
 import { ResultPanel } from './grid.js'
 import type { GridCopy } from './grid.js'
 import { failureDetail, failureHeadline, failureHint, translate } from './i18n.js'
 import { createDatabasePrefs } from './prefs.js'
+import { readSelectionSql } from './selection.js'
 
 /** Everything a card needs from the mount. */
 export interface CardDeps {
@@ -56,7 +59,9 @@ export class SqlCard {
   private readonly status: HTMLElement
   private readonly panel: ResultPanel
   private sql: string
+  private selection: string | null = null
   private controller: AbortController | null = null
+  private catalog: AbortController | null = null
   private disposed = false
   private databasesFor: string | null = null
   private readonly databasePrefs = createDatabasePrefs(safeStorage())
@@ -65,7 +70,7 @@ export class SqlCard {
    * @param fence - the code block this card runs.
    * @param deps - copy, configuration, and the shared connection loader.
    */
-  constructor(fence: SqlFence, private readonly deps: CardDeps) {
+  constructor(private fence: SqlFence, private readonly deps: CardDeps) {
     const d = deps.copy.dictionary
     this.sql = fence.sql
 
@@ -81,6 +86,8 @@ export class SqlCard {
     this.runButton.className = 'dsb-run'
     this.runButton.textContent = d.run
     this.runButton.title = d.runHint
+    // Pressing the button must not collapse the selection it is about to run.
+    this.runButton.addEventListener('mousedown', event => { event.preventDefault() })
     this.runButton.addEventListener('click', () => {
       void this.run()
     })
@@ -136,8 +143,23 @@ export class SqlCard {
    * @param fence - the freshest read of the block.
    */
   update(fence: SqlFence): void {
+    this.fence = fence
     if (fence.sql === this.sql) return
     this.sql = fence.sql
+    this.selection = null
+    this.updateChip()
+  }
+
+  /**
+   * Re-read the mouse selection inside this block, called by the mount's one
+   * selection watcher.
+   */
+  refreshSelection(): void {
+    if (this.disposed) return
+    const selected = readSelectionSql(this.fence.code)
+    if (selected === this.selection) return
+    this.selection = selected
+    this.runButton.textContent = selected === null ? this.deps.copy.dictionary.run : this.deps.copy.dictionary.runSelection
     this.updateChip()
   }
 
@@ -146,26 +168,36 @@ export class SqlCard {
     this.disposed = true
     this.controller?.abort()
     this.controller = null
+    this.catalog?.abort()
+    this.catalog = null
     this.panel.dispose()
     this.root.remove()
+  }
+
+  /** The source one run sends: the selection when there is one. */
+  private effectiveSql(): string {
+    return pickRunSql(this.selection, this.sql)
   }
 
   /** Show the statement shape and whether the policy will refuse it. */
   private updateChip(): void {
     const d = this.deps.copy.dictionary
-    const info = classifySql(this.sql)
+    const info = classifySql(this.effectiveSql())
+    const whole = classifySql(this.sql)
     const parts: string[] = []
+    if (this.selection !== null) parts.push(d.selection)
     parts.push(info.statements > 1 ? String(info.statements) + ' ' + d.statements : info.keyword || 'SQL')
     const refused = this.deps.config.readOnly && info.kind !== 'read'
-    parts.push(refused ? d.readOnly : d.readOnly)
+    parts.push(this.deps.config.readOnly ? d.readOnly : d.writable)
     this.chip.textContent = parts.join(' · ')
     if (refused) {
       this.chip.dataset.tone = 'warn'
       this.chip.title = d.readOnlyBlocked
-    } else {
-      delete this.chip.dataset.tone
-      this.chip.title = this.deps.config.readOnly ? d.readOnly : d.writable
+      return
     }
+    delete this.chip.dataset.tone
+    // A block that holds several statements is runnable only one at a time.
+    this.chip.title = this.selection === null && whole.statements > 1 ? d.multiStatementHint : d.runHint
   }
 
   /** Populate the connection picker once, keeping any previous choice. */
@@ -238,24 +270,28 @@ export class SqlCard {
       this.panel.showFailure(d.toolUnavailable, d.noConnections)
       return
     }
+    // The live selection wins over the remembered one: a pointer press on the
+    // button never collapses it, but a selection made after the last watcher
+    // tick would otherwise be missed.
+    const live = readSelectionSql(this.fence.code)
+    if (live !== null) this.selection = live
+    const sql = this.effectiveSql()
+    const database = this.databaseSelect.value.length === 0 ? null : this.databaseSelect.value
     const controller = new AbortController()
     this.controller = controller
+    this.catalog?.abort()
+    this.catalog = null
     this.setBusy(true)
     this.panel.showBusy()
     try {
-      const payload = await executeSql(
-        {
-          sql: this.sql,
-          connectionId,
-          database: this.databaseSelect.value.length === 0 ? null : this.databaseSelect.value,
-          maxRows: null,
-        },
-        controller.signal,
-      )
+      const payload = await executeSql({ sql, connectionId, database, maxRows: null }, controller.signal)
       if (this.disposed) return
       if (payload.ok) {
         this.panel.show(payload.result)
         this.status.textContent = ''
+        if (this.deps.config.columnMetadata && payload.result.columns.length > 0) {
+          void this.enrich(sql, connectionId, database)
+        }
       } else {
         this.panel.showFailure(
           failureHeadline(d, payload.failure.code),
@@ -279,10 +315,28 @@ export class SqlCard {
     }
   }
 
+  /**
+   * Ask the catalog for the column facts of the tables this statement names.
+   * The rows are already on screen, so this never blocks or fails the run.
+   */
+  private async enrich(sql: string, connectionId: string, database: string | null): Promise<void> {
+    const controller = new AbortController()
+    this.catalog = controller
+    try {
+      const payload = await describeColumns({ sql, connectionId, database }, controller.signal)
+      if (this.disposed || this.catalog !== controller) return
+      if (payload.ok) this.panel.setColumnMeta(payload.columns)
+    } catch {
+      // A catalog that cannot answer only costs the header its type lines.
+    } finally {
+      if (this.catalog === controller) this.catalog = null
+    }
+  }
+
   /** Reflect the in-flight state on the run button and pickers. */
   private setBusy(busy: boolean): void {
     const d = this.deps.copy.dictionary
-    this.runButton.textContent = busy ? d.cancel : d.run
+    this.runButton.textContent = busy ? d.cancel : this.selection === null ? d.run : d.runSelection
     this.runButton.dataset.busy = String(busy)
     this.connectionSelect.disabled = busy
     this.databaseSelect.disabled = busy || this.databaseSelect.options.length <= 1

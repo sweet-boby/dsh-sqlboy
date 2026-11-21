@@ -11,6 +11,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { DescribeColumns } from './application/describe-columns.js'
 import { ExecuteSql } from './application/execute-sql.js'
 import { ListTargets } from './application/list-targets.js'
 import { resolveConfig, MAX_ROWS_CEILING } from './config.js'
@@ -19,6 +20,13 @@ import { DbxSqlGateway } from './infrastructure/dbx/dbx-sql-gateway.js'
 import { registerRoutes } from './infrastructure/http/routes.js'
 import type { RouteServer } from './infrastructure/http/routes.js'
 import type { RunnerConfig } from './wire.js'
+
+/**
+ * Most tables one statement may name before the catalog lookups stop paying.
+ * Each lookup is a query of its own, so a six-way join does not cost six
+ * round trips on every run.
+ */
+const MAX_DESCRIBED_TABLES = 4
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'dsh-sqlboy'
@@ -60,6 +68,10 @@ export function apply(ctx: SqlBoyContext, config?: unknown): void {
     maxStatements: resolved.maxStatements,
   })
   const listTargets = new ListTargets(gateway)
+  const describeColumns = new DescribeColumns(gateway, {
+    enabled: resolved.columnMetadata,
+    maxTables: MAX_DESCRIBED_TABLES,
+  })
   const runnerConfig: RunnerConfig = {
     // A fresh token per boot keeps a stale page from driving a restarted host.
     token: randomUUID(),
@@ -68,11 +80,12 @@ export function apply(ctx: SqlBoyContext, config?: unknown): void {
     maxRows: resolved.maxRows,
     maxRowsCeiling: MAX_ROWS_CEILING,
     maxStatements: resolved.maxStatements,
+    columnMetadata: resolved.columnMetadata,
     defaultConnectionId: resolved.defaultConnectionId,
     defaultDatabase: resolved.defaultDatabase,
   }
   ctx.effect(
-    () => registerRoutes({ server: ctx.webServer, executeSql, listTargets, config: runnerConfig }),
+    () => registerRoutes({ server: ctx.webServer, executeSql, listTargets, describeColumns, config: runnerConfig }),
     'dsh-sqlboy: HTTP routes',
   )
 }

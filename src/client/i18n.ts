@@ -8,16 +8,23 @@
 
 /** Dictionary keys used by the card. */
 export type CopyKey =
-  | 'run' | 'running' | 'cancel' | 'connection' | 'database' | 'defaultDatabase' | 'noConnections'
-  | 'readOnly' | 'writable' | 'rows' | 'affected' | 'elapsed' | 'truncated' | 'serverMessages'
-  | 'emptyResult' | 'error' | 'copy' | 'copied' | 'copyTsv' | 'copyJson' | 'copyMarkdown' | 'copyInsert'
-  | 'table' | 'json' | 'raw' | 'notRun' | 'runHint' | 'close' | 'cellDetail' | 'statements'
-  | 'toolUnavailable' | 'readOnlyBlocked' | 'emptySql' | 'tooManyStatements' | 'cancelled'
-  | 'gatewayError' | 'unauthorized' | 'statementLimit' | 'needsDatabase' | 'unknownTable'
-  | 'raggedRows' | 'truncatedCells'
+  | 'run' | 'runSelection' | 'running' | 'cancel' | 'connection' | 'database' | 'defaultDatabase'
+  | 'noConnections' | 'readOnly' | 'writable' | 'rows' | 'affected' | 'elapsed' | 'truncated'
+  | 'serverMessages' | 'emptyResult' | 'error' | 'copy' | 'copied' | 'copyTsv' | 'copyJson'
+  | 'copyMarkdown' | 'copyInsert' | 'table' | 'json' | 'raw' | 'notRun' | 'runHint' | 'close'
+  | 'cellDetail' | 'statements' | 'toolUnavailable' | 'readOnlyBlocked' | 'emptySql'
+  | 'tooManyStatements' | 'cancelled' | 'gatewayError' | 'unauthorized' | 'statementLimit'
+  | 'needsDatabase' | 'unknownTable' | 'raggedRows' | 'truncatedCells'
+  | 'selection' | 'multiStatementHint' | 'columnInfo' | 'columnMenuTitle' | 'columnName'
+  | 'columnType' | 'columnComment' | 'columnNullable' | 'columnPrimary' | 'columnSource'
+  | 'yes' | 'no' | 'copyColumnName' | 'copyColumnValues' | 'sortAsc' | 'sortDesc' | 'sortClear'
+  | 'filterColumn' | 'filterApply' | 'filterClear' | 'hideColumn' | 'showAllColumns'
+  | 'resetView' | 'filterSummary' | 'hiddenSummary' | 'resizeHint' | 'emptyComment'
+  | 'copyColumnComment'
 
 const ZH: Record<CopyKey, string> = {
   run: '运行',
+  runSelection: '运行选中',
   running: '执行中…',
   cancel: '取消',
   connection: '连接',
@@ -43,7 +50,7 @@ const ZH: Record<CopyKey, string> = {
   json: 'JSON',
   raw: '原始',
   notRun: '未运行',
-  runHint: '⌘/Ctrl + Enter',
+  runHint: '⌘/Ctrl + Enter；选中一段文本则只运行选中部分',
   close: '关闭',
   cellDetail: '单元格内容',
   statements: '条语句',
@@ -54,15 +61,44 @@ const ZH: Record<CopyKey, string> = {
   cancelled: '已取消',
   gatewayError: '数据库返回错误',
   unauthorized: '请求被拒绝，刷新页面后重试',
-  statementLimit: '本块 {count} 条语句，上限 {limit} 条',
+  statementLimit: '本块 {count} 条语句，上限 {limit} 条：用鼠标选中一条再运行',
   needsDatabase: '这个连接没有默认库：先在上面的下拉里选一个库',
   unknownTable: '表不在当前库里：确认上面的库选择，或用 库名.表名 全限定',
   raggedRows: '有行的列数和表头不一致（单元格里含 | 或换行），已按原样展开',
   truncatedCells: '{count} 个单元格超过 transport 上限被截断',
+  selection: '选中',
+  multiStatementHint: '本块有多条语句：用鼠标选中一条再运行',
+  columnInfo: '列信息',
+  columnMenuTitle: '列信息与操作',
+  columnName: '列名',
+  columnType: '类型',
+  columnComment: '注释',
+  columnNullable: '可空',
+  columnPrimary: '主键',
+  columnSource: '来源表',
+  yes: '是',
+  no: '否',
+  copyColumnName: '复制列名',
+  copyColumnValues: '复制整列',
+  sortAsc: '升序排列',
+  sortDesc: '降序排列',
+  sortClear: '清除排序',
+  filterColumn: '筛选此列',
+  filterApply: '应用',
+  filterClear: '清除筛选',
+  hideColumn: '隐藏此列',
+  showAllColumns: '显示全部列',
+  resetView: '重置视图',
+  filterSummary: '筛选中 {shown}/{total} 行',
+  hiddenSummary: '已隐藏 {count} 列',
+  resizeHint: '拖动调整列宽，双击自适应',
+  emptyComment: '（无注释）',
+  copyColumnComment: '复制注释',
 }
 
 const EN: Record<CopyKey, string> = {
   run: 'Run',
+  runSelection: 'Run selection',
   running: 'Running…',
   cancel: 'Cancel',
   connection: 'Connection',
@@ -88,7 +124,7 @@ const EN: Record<CopyKey, string> = {
   json: 'JSON',
   raw: 'Raw',
   notRun: 'Not run',
-  runHint: '⌘/Ctrl + Enter',
+  runHint: '⌘/Ctrl + Enter; with text selected, only the selection runs',
   close: 'Close',
   cellDetail: 'Cell content',
   statements: 'statements',
@@ -99,11 +135,39 @@ const EN: Record<CopyKey, string> = {
   cancelled: 'Cancelled',
   gatewayError: 'The database reported an error',
   unauthorized: 'Request rejected — reload the page and retry',
-  statementLimit: '{count} statements here, limit {limit}',
+  statementLimit: '{count} statements here, limit {limit} — select one with the mouse',
   needsDatabase: 'This connection has no default database — pick one above',
   unknownTable: 'That table is not in the selected database — check the picker or qualify it',
   raggedRows: 'Some rows do not match the header width (a cell held | or a newline); shown as-is',
   truncatedCells: '{count} cells were cut at the transport limit',
+  selection: 'selection',
+  multiStatementHint: 'This block holds several statements — select one with the mouse',
+  columnInfo: 'Column info',
+  columnMenuTitle: 'Column info and actions',
+  columnName: 'Name',
+  columnType: 'Type',
+  columnComment: 'Comment',
+  columnNullable: 'Nullable',
+  columnPrimary: 'Primary key',
+  columnSource: 'Source table',
+  yes: 'Yes',
+  no: 'No',
+  copyColumnName: 'Copy column name',
+  copyColumnValues: 'Copy column values',
+  sortAsc: 'Sort ascending',
+  sortDesc: 'Sort descending',
+  sortClear: 'Clear sort',
+  filterColumn: 'Filter this column',
+  filterApply: 'Apply',
+  filterClear: 'Clear filter',
+  hideColumn: 'Hide this column',
+  showAllColumns: 'Show all columns',
+  resetView: 'Reset view',
+  filterSummary: 'Filtered {shown}/{total} rows',
+  hiddenSummary: '{count} columns hidden',
+  resizeHint: 'Drag to resize, double-click to fit',
+  emptyComment: '(no comment)',
+  copyColumnComment: 'Copy comment',
 }
 
 /** Failure-code copy for codes the card itself maps to a sentence. */

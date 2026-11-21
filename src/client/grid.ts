@@ -1,16 +1,26 @@
 /**
- * Result presentation for one run: a table view with sticky headers and a
+ * Result presentation for one run: a table with sticky, annotated headers and a
  * cell inspector, a JSON view, and a text view, plus copy formats.
  *
- * Only the parsed {@link ResultSet} reaches this module; nothing here knows
- * that rows travelled as Markdown.
+ * Only the parsed {@link ResultSet} reaches this module; nothing here knows that
+ * rows travelled as Markdown. Catalog entries arrive separately and are matched
+ * by column name, because the transport carries values only.
+ *
+ * Every reader change (order, filter, hidden columns, widths) lives in this
+ * panel: the result itself is never rewritten.
  *
  * @module dsh-sqlboy/client/grid
  */
 
-import type { ResultSet } from '../domain/result-set.js'
+import type { ColumnMeta } from '../domain/column-meta.js'
+import type { ResultCell, ResultSet } from '../domain/result-set.js'
 import { formatJson, formatMarkdown, formatTsv, formatValues } from './format.js'
+import { buildColumnMenu, buildHeaderCell } from './grid-header.js'
+import type { HeaderCellDeps } from './grid-header.js'
+import { applyView, GridView } from './grid-view.js'
+import type { SortDirection } from './grid-view.js'
 import { fill, type CopyKey } from './i18n.js'
+import { Popover } from './popover.js'
 
 /** View the panel currently shows. */
 export type ResultView = 'table' | 'json' | 'text'
@@ -23,6 +33,9 @@ export interface GridCopy {
   readonly dictionary: Record<CopyKey, string>
 }
 
+/** Column types that are worth right-aligning. */
+const NUMERIC_TYPE = /^(?:tiny|small|medium|big)?int|^decimal|^numeric|^float|^double|^real|^year/u
+
 /** The result panel under one SQL card. */
 export class ResultPanel {
   /** Root element the card appends. */
@@ -34,9 +47,15 @@ export class ResultPanel {
   private readonly copyButton: HTMLButtonElement
   private readonly copySelect: HTMLSelectElement
   private readonly notice: HTMLElement
+  private readonly infoButton: HTMLButtonElement
+  private readonly resetButton: HTMLButtonElement
+  private readonly view = new GridView()
+  private readonly popover = new Popover()
+  private readonly widths = new Map<number, number>()
   private result: ResultSet | null = null
-  private view: ResultView = 'table'
-  private detail: HTMLElement | null = null
+  private catalog: readonly ColumnMeta[] = []
+  private viewName: ResultView = 'table'
+  private infoLines = true
 
   /**
    * @param copy - active dictionary.
@@ -68,6 +87,31 @@ export class ResultPanel {
     }
     const spacer = document.createElement('span')
     spacer.className = 'dsb-spacer'
+
+    this.infoButton = document.createElement('button')
+    this.infoButton.type = 'button'
+    this.infoButton.className = 'dsb-action'
+    this.infoButton.textContent = d.columnInfo
+    this.infoButton.title = d.columnType + ' + ' + d.columnComment
+    this.infoButton.setAttribute('aria-pressed', 'true')
+    this.infoButton.hidden = true
+    this.infoButton.addEventListener('click', () => {
+      this.infoLines = !this.infoLines
+      this.infoButton.setAttribute('aria-pressed', String(this.infoLines))
+      this.renderBody()
+    })
+
+    this.resetButton = document.createElement('button')
+    this.resetButton.type = 'button'
+    this.resetButton.className = 'dsb-action'
+    this.resetButton.textContent = d.resetView
+    this.resetButton.hidden = true
+    this.resetButton.addEventListener('click', () => {
+      this.view.reset()
+      this.widths.clear()
+      this.renderBody()
+    })
+
     this.copySelect = document.createElement('select')
     this.copySelect.className = 'dsb-select'
     this.copySelect.setAttribute('aria-label', d.copy)
@@ -86,7 +130,7 @@ export class ResultPanel {
     this.copyButton.addEventListener('click', () => {
       void this.copyCurrent()
     })
-    head.append(this.headline, this.meta, spacer, this.tabs, this.copySelect, this.copyButton)
+    head.append(this.headline, this.meta, spacer, this.infoButton, this.resetButton, this.tabs, this.copySelect, this.copyButton)
 
     this.body = document.createElement('div')
     this.body.className = 'dsb-scroll'
@@ -100,6 +144,8 @@ export class ResultPanel {
   /** Show a successful result. */
   show(result: ResultSet): void {
     this.result = result
+    this.view.reset()
+    this.widths.clear()
     this.element.hidden = false
     this.notice.hidden = true
     const d = this.copy.dictionary
@@ -116,6 +162,22 @@ export class ResultPanel {
   }
 
   /**
+   * Attach the catalog entries resolved for this result.
+   * @param columns - entries matched to result columns by name.
+   */
+  setColumnMeta(columns: readonly ColumnMeta[]): void {
+    this.catalog = columns
+    this.infoButton.hidden = columns.length === 0
+    if (this.viewName === 'table') this.renderBody()
+  }
+
+  /** Forget the catalog entries, for example when a run failed. */
+  clearColumnMeta(): void {
+    this.catalog = []
+    this.infoButton.hidden = true
+  }
+
+  /**
    * Show a failure.
    * @param headline - localized sentence for the failure code.
    * @param detail - verbatim external text, or an empty string when the headline says it all.
@@ -123,6 +185,7 @@ export class ResultPanel {
    */
   showFailure(headline: string, detail: string, hint = ''): void {
     this.result = null
+    this.clearColumnMeta()
     this.element.hidden = false
     this.element.dataset.state = 'error'
     this.headline.textContent = this.copy.dictionary.error
@@ -161,15 +224,16 @@ export class ResultPanel {
     this.element.dataset.state = 'idle'
   }
 
-  /** Remove the detail popover and detach the element. */
+  /** Remove the open popover and detach the element. */
   dispose(): void {
-    this.closeDetail()
+    this.popover.dispose()
     this.element.remove()
   }
 
   /**
    * Report everything that limits this result, in one place: the row ceiling,
-   * rows the transport could not keep square, cells it cut, and server messages.
+   * rows the transport could not keep square, cells it cut, server messages, and
+   * what the reader changed about the view.
    * @param result - the result just shown.
    */
   private renderNotices(result: ResultSet): void {
@@ -179,6 +243,15 @@ export class ResultPanel {
     if (result.ragged) notes.push(plain(d.raggedRows))
     if (result.truncatedCells > 0) notes.push(plain(fill(d.truncatedCells, { count: String(result.truncatedCells) })))
     if (result.messages.length > 0) notes.push(plain(d.serverMessages + ': ' + result.messages.join(' · ')))
+    const state = this.view.current
+    if (state.filter !== null) {
+      notes.push(plain(fill(d.filterSummary, {
+        shown: String(applyView(result.rows, state).length),
+        total: String(result.rows.length),
+      })))
+    } else if (state.hidden.length > 0) {
+      notes.push(plain(fill(d.hiddenSummary, { count: String(state.hidden.length) })))
+    }
     if (notes.length === 0) {
       this.notice.hidden = true
       this.notice.replaceChildren()
@@ -189,21 +262,9 @@ export class ResultPanel {
     this.notice.replaceChildren(...notes)
   }
 
-  /** Whether every non-null cell in a column looks numeric. */
-  private static isNumericColumn(result: ResultSet, index: number): boolean {
-    let seen = false
-    for (const row of result.rows) {
-      const cell = row[index]
-      if (cell === undefined || cell.isNull) continue
-      if (!/^-?\d+(\.\d+)?$/.test(cell.text)) return false
-      seen = true
-    }
-    return seen
-  }
-
   /** Switch view without discarding the result. */
   private setView(view: ResultView): void {
-    this.view = view
+    this.viewName = view
     for (const button of Array.from(this.tabs.querySelectorAll('button'))) {
       button.setAttribute('aria-pressed', String(button.dataset.view === view))
     }
@@ -212,16 +273,19 @@ export class ResultPanel {
 
   /** Draw the active view. */
   private renderBody(): void {
-    this.closeDetail()
+    this.popover.close()
     this.body.replaceChildren()
+    this.resetButton.hidden = !this.view.isActive
     const result = this.result
     if (result === null) return
-    if (this.view === 'json') {
-      this.body.append(this.pre(formatJson(result)))
+    const shown = this.projected(result)
+    this.renderNotices(result)
+    if (this.viewName === 'json') {
+      this.body.append(this.pre(formatJson(shown)))
       return
     }
-    if (this.view === 'text') {
-      this.body.append(this.pre(formatTsv(result)))
+    if (this.viewName === 'text') {
+      this.body.append(this.pre(formatTsv(shown)))
       return
     }
     if (result.columns.length === 0) {
@@ -231,11 +295,29 @@ export class ResultPanel {
       this.body.append(empty)
       return
     }
-    this.body.append(this.table(result))
+    this.body.append(this.table(result, shown))
+  }
+
+  /** The result as the reader currently sees it: view applied, hidden columns dropped. */
+  private projected(result: ResultSet): ResultSet {
+    const state = this.view.current
+    const rows = applyView(result.rows, state)
+    const keep: number[] = []
+    const columns: string[] = []
+    for (let index = 0; index < result.columns.length; index += 1) {
+      if (state.hidden.includes(index)) continue
+      keep.push(index)
+      columns.push(result.columns[index] ?? '')
+    }
+    return {
+      ...result,
+      columns,
+      rows: state.hidden.length === 0 ? rows : rows.map(row => keep.map(index => row[index] ?? { text: '', isNull: true })),
+    }
   }
 
   /** Build the table view. */
-  private table(result: ResultSet): HTMLElement {
+  private table(result: ResultSet, shown: ResultSet): HTMLElement {
     const table = document.createElement('table')
     table.className = 'dsb-table'
     const thead = document.createElement('thead')
@@ -248,33 +330,36 @@ export class ResultPanel {
     // no way to say which cell owned the pipe, so the row is kept whole and the
     // grid widens rather than dropping values.
     const widest = result.rows.reduce((width, row) => Math.max(width, row.length), result.columns.length)
-    for (let index = 0; index < widest; index += 1) {
-      const th = document.createElement('th')
-      th.scope = 'col'
-      th.textContent = result.columns[index] ?? '?'
-      if (ResultPanel.isNumericColumn(result, index)) th.classList.add('dsb-num')
+    const visible = this.visibleColumns(widest)
+    for (const index of visible) {
+      const name = result.columns[index] ?? '?'
+      const meta = this.metaFor(name)
+      const th = buildHeaderCell(name, index, meta, this.headerDeps(index))
+      if (this.numericColumn(result, index, meta)) th.classList.add('dsb-num')
       headRow.append(th)
     }
     thead.append(headRow)
     const tbody = document.createElement('tbody')
-    result.rows.forEach((row, rowIndex) => {
+    shown.rows.forEach((row, rowIndex) => {
       const tr = document.createElement('tr')
       const indexCell = document.createElement('td')
       indexCell.className = 'dsb-index'
       indexCell.textContent = String(rowIndex + 1)
       tr.append(indexCell)
-      row.forEach((cell, columnIndex) => {
+      visible.forEach((originalIndex, position) => {
+        const cell = row[position]
         const td = document.createElement('td')
-        if (cell.isNull) {
+        if (cell === undefined || cell.isNull) {
           td.className = 'dsb-null'
           td.textContent = 'NULL'
         } else {
           td.textContent = cell.text
           if (cell.text.length > 40) td.title = cell.text
         }
-        if (ResultPanel.isNumericColumn(result, columnIndex)) td.classList.add('dsb-num')
+        const name = result.columns[originalIndex] ?? ''
+        if (this.numericColumn(result, originalIndex, this.metaFor(name))) td.classList.add('dsb-num')
         td.addEventListener('click', () => {
-          this.openDetail(td, result.columns[columnIndex] ?? '', cell.text, cell.isNull)
+          this.openDetail(td, name, cell === undefined ? '' : cell.text, cell === undefined || cell.isNull)
         })
         tr.append(td)
       })
@@ -284,9 +369,109 @@ export class ResultPanel {
     return table
   }
 
+  /** Column indexes the reader has not hidden, up to the widest row. */
+  private visibleColumns(widest: number): number[] {
+    const visible: number[] = []
+    for (let index = 0; index < widest; index += 1) {
+      if (!this.view.isHidden(index)) visible.push(index)
+    }
+    return visible
+  }
+
+  /** Catalog entry for one result column, matched by name. */
+  private metaFor(columnName: string): ColumnMeta | undefined {
+    const needle = columnName.toLowerCase()
+    return this.catalog.find(entry => entry.name.toLowerCase() === needle)
+  }
+
+  /** Callbacks and current state one header cell needs. */
+  private headerDeps(index: number): HeaderCellDeps {
+    const state = this.view.current
+    return {
+      copy: this.copy.dictionary,
+      infoLines: this.infoLines && this.catalog.length > 0,
+      sort: state.sort,
+      filtered: state.filter !== null && state.filter.index === index,
+      width: this.widths.get(index) ?? null,
+      onOpen: (column, anchor) => { this.openMenu(column, anchor) },
+      onResize: (column, width) => { this.resize(column, width) },
+    }
+  }
+
+  /** Apply a dragged width to the header cell without rebuilding the table. */
+  private resize(index: number, width: number): void {
+    if (width <= 0) this.widths.delete(index)
+    else this.widths.set(index, width)
+    const th = this.body.querySelector<HTMLElement>('th[data-column="' + String(index) + '"]')
+    if (th === null) return
+    th.style.width = width <= 0 ? '' : String(width) + 'px'
+    th.style.minWidth = width <= 0 ? '' : String(width) + 'px'
+    th.style.maxWidth = width <= 0 ? '' : String(width) + 'px'
+  }
+
+  /** Whether every non-null cell in a column looks numeric, or the type says so. */
+  private numericColumn(result: ResultSet, index: number, meta: ColumnMeta | undefined): boolean {
+    if (meta !== undefined && NUMERIC_TYPE.test(meta.type.toLowerCase())) return true
+    let seen = false
+    for (const row of result.rows) {
+      const cell = row[index]
+      if (cell === undefined || cell.isNull) continue
+      if (!/^-?\d+(\.\d+)?$/.test(cell.text)) return false
+      seen = true
+    }
+    return seen
+  }
+
+  /** Open the per-column menu. */
+  private openMenu(index: number, anchor: HTMLElement): void {
+    const result = this.result
+    if (result === null) return
+    const name = result.columns[index] ?? ''
+    const state = this.view.current
+    const menu = buildColumnMenu(name, this.metaFor(name), state.sort, state.filter !== null && state.filter.index === index, this.copy.dictionary, {
+      onCopyName: () => { void this.copyTextValue(name) },
+      onCopyValues: () => { void this.copyTextValue(this.columnValues(name, index)) },
+      onCopyComment: () => { void this.copyTextValue(this.metaFor(name)?.comment ?? '') },
+      onSort: (direction: SortDirection | null) => {
+        this.view.setSort(index, direction)
+        this.renderBody()
+      },
+      onFilter: (text: string | null) => {
+        this.view.setFilter(index, text)
+        this.renderBody()
+      },
+      onHide: () => {
+        this.view.hide(index)
+        this.renderBody()
+      },
+      onShowAll: () => {
+        this.view.showAll()
+        this.renderBody()
+      },
+    })
+    this.popover.open(menu, anchor, { className: 'dsb-pop-menu' })
+  }
+
+  /** One column's values, one per line, in the order the reader sees them. */
+  private columnValues(name: string, index: number): string {
+    const result = this.result
+    if (result === null) return ''
+    const shown = this.projected(result)
+    const position = shown.columns.indexOf(name)
+    // A hidden column is still copyable: fall back to result order.
+    const rows = position < 0 ? result.rows : shown.rows
+    const at = position < 0 ? index : position
+    return rows
+      .map(row => {
+        const cell: ResultCell | undefined = row[at]
+        if (cell === undefined || cell.isNull) return 'NULL'
+        return cell.text
+      })
+      .join('\n')
+  }
+
   /** Show the full value of one cell. */
   private openDetail(anchor: HTMLElement, column: string, text: string, isNull: boolean): void {
-    this.closeDetail()
     const popover = document.createElement('div')
     popover.className = 'dsb-detail'
     const header = document.createElement('header')
@@ -296,34 +481,12 @@ export class ResultPanel {
     close.type = 'button'
     close.className = 'dsb-action'
     close.textContent = this.copy.dictionary.close
-    close.addEventListener('click', () => {
-      this.closeDetail()
-    })
+    close.addEventListener('click', () => { this.popover.close() })
     header.append(title, close)
     const value = document.createElement('div')
     value.textContent = isNull ? 'NULL' : text
     popover.append(header, value)
-    document.body.append(popover)
-    const rect = anchor.getBoundingClientRect()
-    popover.style.left = String(Math.min(Math.max(8, rect.left), window.innerWidth - 320)) + 'px'
-    popover.style.top = String(Math.min(rect.bottom + 6, window.innerHeight - 120)) + 'px'
-    this.detail = popover
-    const dismiss = (event: Event): void => {
-      if (event.type === 'keydown' && (event as KeyboardEvent).key !== 'Escape') return
-      this.closeDetail()
-    }
-    window.setTimeout(() => {
-      document.addEventListener('pointerdown', dismiss, { once: true })
-    }, 0)
-    document.addEventListener('keydown', dismiss)
-    popover.dataset.dismiss = 'keydown'
-  }
-
-  /** Tear the popover down. */
-  private closeDetail(): void {
-    if (this.detail === null) return
-    this.detail.remove()
-    this.detail = null
+    this.popover.open(popover, anchor, { className: 'dsb-pop-detail' })
   }
 
   /** A scrollable text pane. */
@@ -334,25 +497,30 @@ export class ResultPanel {
     return pre
   }
 
-  /** Copy the result in the selected format. */
-  private async copyCurrent(): Promise<void> {
-    const result = this.result
-    if (result === null) return
-    const format = this.copySelect.value as CopyFormat
-    const text = format === 'json'
-      ? formatJson(result)
-      : format === 'markdown'
-        ? formatMarkdown(result)
-        : format === 'values'
-          ? formatValues(result)
-          : formatTsv(result)
+  /** Write one string to the clipboard and flash the copied state. */
+  private async copyTextValue(text: string): Promise<void> {
     await copyText(text)
     this.onCopyState(true)
     window.setTimeout(() => { this.onCopyState(false) }, 1400)
   }
+
+  /** Copy what the reader sees in the selected format. */
+  private async copyCurrent(): Promise<void> {
+    const result = this.result
+    if (result === null) return
+    const shown = this.projected(result)
+    const format = this.copySelect.value as CopyFormat
+    const text = format === 'json'
+      ? formatJson(shown)
+      : format === 'markdown'
+        ? formatMarkdown(shown)
+        : format === 'values'
+          ? formatValues(shown)
+          : formatTsv(shown)
+    await this.copyTextValue(text)
+  }
 }
 
-/** Clipboard write with a legacy fallback for non-secure contexts. */
 /**
  * A note that leads its line.
  * @param text - already-localized text.

@@ -6,7 +6,9 @@
  * @module dsh-sqlboy/application/ports
  */
 
+import type { ColumnMeta } from '../domain/column-meta.js'
 import type { ConnectionTarget, SqlFailureCode } from '../domain/result-set.js'
+import type { TableRef } from '../domain/sql-table.js'
 
 /** One tool invocation: a registered Host tool name plus lossless JSON arguments. */
 export interface ToolCallRequest {
@@ -45,6 +47,16 @@ export interface ExecuteCommand {
   readonly maxRows: number
 }
 
+/** One catalog lookup: which table, on which connection. */
+export interface DescribeTableCommand {
+  /** Target connection id. */
+  readonly connectionId: string
+  /** Database to resolve the table in, or null for the connection default. */
+  readonly database: string | null
+  /** Table to describe; a qualified reference carries its own schema. */
+  readonly table: TableRef
+}
+
 /** A gateway result before the application layer stamps timing onto it. */
 export interface GatewayResult {
   readonly columns: readonly string[]
@@ -81,6 +93,13 @@ export interface SqlGateway {
    * @returns the parsed result rows.
    */
   execute(command: ExecuteCommand, signal: AbortSignal): Promise<GatewayResult>
+  /**
+   * Describe one table's columns from the catalog.
+   * @param command - table and target connection.
+   * @param signal - caller cancellation.
+   * @returns the columns, empty when the transport cannot describe the table.
+   */
+  describeTable(command: DescribeTableCommand, signal: AbortSignal): Promise<ColumnMeta[]>
 }
 
 /** A gateway failure carrying verbatim external text, never composed copy. */

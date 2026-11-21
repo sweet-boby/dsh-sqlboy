@@ -1,0 +1,88 @@
+/**
+ * Use case: what the catalog knows about the columns a result just returned.
+ *
+ * Result values travel as text, so type, comment, and nullability cannot come
+ * from the row payload. This use case reads the tables the statement names and
+ * merges their catalog entries by column name.
+ *
+ * Enrichment is best-effort by design: a table the catalog cannot describe, a
+ * CTE name mistaken for a table, or a cancelled request all leave the headers
+ * plain. It never fails a run whose rows already arrived.
+ *
+ * @module dsh-sqlboy/application/describe-columns
+ */
+
+import type { ColumnMeta } from '../domain/column-meta.js'
+import { extractTableRefs, type TableRef } from '../domain/sql-table.js'
+import type { SqlGateway } from './ports.js'
+
+/** Which tables a lookup may read, and whether it runs at all. */
+export interface DescribeColumnsPolicy {
+  /** Whether headers are enriched at all. */
+  readonly enabled: boolean
+  /** Most tables one statement may name before the extra lookups stop paying. */
+  readonly maxTables: number
+}
+
+/** What the card asks about. */
+export interface DescribeColumnsCommand {
+  /** Source that was just executed. */
+  readonly sql: string
+  /** Connection the source ran on. */
+  readonly connectionId: string
+  /** Database the source ran in, or null for the connection default. */
+  readonly database: string | null
+}
+
+/** Column facts for one result, merged across the tables the statement named. */
+export class DescribeColumns {
+  /**
+   * @param gateway - catalog port the lookups go through.
+   * @param policy - whether to look anything up, and how many tables to try.
+   */
+  constructor(private readonly gateway: SqlGateway, private readonly policy: DescribeColumnsPolicy) {}
+
+  /**
+   * Look up every column the statement can name.
+   * @param command - source, connection, and database.
+   * @param signal - cancellation owned by the HTTP request.
+   * @returns catalog entries; empty when nothing could be resolved.
+   */
+  async run(command: DescribeColumnsCommand, signal: AbortSignal): Promise<readonly ColumnMeta[]> {
+    if (!this.policy.enabled || command.connectionId.length === 0) return []
+    const refs = extractTableRefs(command.sql, this.policy.maxTables)
+    if (refs.length === 0) return []
+    const merged: ColumnMeta[] = []
+    const seen = new Set<string>()
+    for (const table of refs) {
+      if (signal.aborted) return merged
+      const columns = await this.describe(command, table, signal)
+      for (const column of columns) {
+        // Two joined tables can share a column name; the first table the
+        // statement named keeps it, and the entry names its table either way.
+        const key = column.name.toLowerCase()
+        if (seen.has(key)) continue
+        seen.add(key)
+        merged.push(column)
+      }
+    }
+    return merged
+  }
+
+  /** Describe one table, reporting nothing when the lookup cannot answer. */
+  private async describe(
+    command: DescribeColumnsCommand,
+    table: TableRef,
+    signal: AbortSignal,
+  ): Promise<readonly ColumnMeta[]> {
+    try {
+      return await this.gateway.describeTable(
+        { connectionId: command.connectionId, database: command.database, table },
+        signal,
+      )
+    } catch {
+      // A name the catalog does not know costs the header its type line, nothing more.
+      return []
+    }
+  }
+}

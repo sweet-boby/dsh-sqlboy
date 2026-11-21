@@ -9,10 +9,13 @@
  * @module dsh-sqlboy/infrastructure/dbx/dbx-sql-gateway
  */
 
-import type { ExecuteCommand, GatewayResult, SqlGateway, ToolInvoker } from '../../application/ports.js'
+import type {
+  DescribeTableCommand, ExecuteCommand, GatewayResult, SqlGateway, ToolInvoker,
+} from '../../application/ports.js'
 import { GatewayError } from '../../application/ports.js'
+import type { ColumnMeta } from '../../domain/column-meta.js'
 import type { ConnectionTarget, ResultCell } from '../../domain/result-set.js'
-import { columnIndex, parseToolText } from './markdown-table.js'
+import { columnIndex, parseToolText, type ParsedTable } from './markdown-table.js'
 
 /** Construction options for the DBX gateway. */
 export interface DbxGatewayOptions {
@@ -28,6 +31,25 @@ const CELL_CHAR_LIMIT = 4000
 /** Build a DBX gateway. */
 export class DbxSqlGateway implements SqlGateway {
   constructor(private readonly options: DbxGatewayOptions) {}
+
+  /** @inheritdoc */
+  async describeTable(command: DescribeTableCommand, signal: AbortSignal): Promise<ColumnMeta[]> {
+    const args: Record<string, unknown> = {
+      connection_id: command.connectionId,
+      table: command.table.table,
+    }
+    // A schema-qualified reference names its own database; otherwise the
+    // database the statement ran in decides which catalog to read.
+    const database = command.table.schema ?? command.database
+    if (database !== null) args.database = database
+    const outcome = await this.options.invoker.call({
+      name: this.toolName('dbx_describe_table'),
+      arguments: args,
+      signal,
+    })
+    if (!outcome.ok) throw new GatewayError(outcome.code, outcome.detail)
+    return parseColumns(parseToolText(outcome.text), command.table.qualified)
+  }
 
   /**
    * Public tool name for one DBX tool. DBX names stay far below the 64-character
@@ -128,6 +150,42 @@ export class DbxSqlGateway implements SqlGateway {
       messages: table.messages,
     }
   }
+}
+
+/** Primary-key marker DBX appends to the column cell. */
+const PRIMARY_MARKER = /\s*\((?:pk|primary(?: key)?)\)$/i
+
+/**
+ * Read a described table's columns.
+ * @param table - the parsed describe response.
+ * @param tableName - qualified table name the entries are stamped with.
+ * @returns the columns, empty when the response is not a column list.
+ */
+export function parseColumns(table: ParsedTable | null, tableName: string): ColumnMeta[] {
+  if (table === null || table.header.length < 2) return []
+  const nameIndex = Math.max(columnIndex(table.header, 'column'), columnIndex(table.header, 'name'), 0)
+  const typeIndex = columnIndex(table.header, 'type')
+  const nullableIndex = columnIndex(table.header, 'nullable')
+  const defaultIndex = columnIndex(table.header, 'default')
+  const commentIndex = columnIndex(table.header, 'comment')
+  const columns: ColumnMeta[] = []
+  for (const row of table.rows) {
+    const raw = cellAt(row, nameIndex)
+    if (raw.length === 0) continue
+    const primaryKey = PRIMARY_MARKER.test(raw)
+    const name = primaryKey ? raw.replace(PRIMARY_MARKER, '') : raw
+    const nullable = cellAt(row, nullableIndex)
+    columns.push({
+      name,
+      type: cellAt(row, typeIndex),
+      nullable: nullable === 'YES' ? true : nullable === 'NO' ? false : null,
+      defaultValue: emptyToNull(cellAt(row, defaultIndex)),
+      comment: cellAt(row, commentIndex),
+      primaryKey,
+      table: tableName,
+    })
+  }
+  return columns
 }
 
 /** Read one cell's text, tolerating rows the server rendered short. */

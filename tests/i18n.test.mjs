@@ -13,7 +13,7 @@ test('a Chinese locale selects Chinese copy, everything else selects English', (
 
 test('templates fill their placeholders', () => {
   const zh = dictionaryFor('zh')
-  assert.equal(fill(zh.statementLimit, { count: '2', limit: '1' }), '本块 2 条语句，上限 1 条')
+  assert.equal(fill(zh.statementLimit, { count: '2', limit: '1' }), '本块 2 条语句，上限 1 条：用鼠标选中一条再运行')
   assert.equal(fill('{a}-{b}', { a: '1' }), '1-{b}')
 })
 
@@ -28,9 +28,22 @@ test('only verbatim external text survives as detail', () => {
   const zh = dictionaryFor('zh')
   assert.equal(failureDetail(zh, 'read-only-blocked', '', 1), '')
   assert.equal(failureDetail(zh, 'gateway-error', 'connection closed', 1), 'connection closed')
-  assert.equal(failureDetail(zh, 'too-many-statements', '3', 1), '本块 3 条语句，上限 1 条')
+  assert.equal(failureDetail(zh, 'too-many-statements', '3', 1), '本块 3 条语句，上限 1 条：用鼠标选中一条再运行')
   assert.equal(failureDetail(zh, 'tool-unavailable', 'tools', 1), '')
   assert.equal(failureDetail(zh, 'tool-unavailable', 'mcp__dbx__dbx_execute_query', 1), 'mcp__dbx__dbx_execute_query')
+})
+
+test('selection and column copy exist in both languages', () => {
+  const zh = dictionaryFor('zh')
+  const en = dictionaryFor('en')
+  assert.equal(zh.runSelection, '运行选中')
+  assert.equal(en.runSelection, 'Run selection')
+  assert.equal(zh.columnComment, '注释')
+  assert.equal(en.columnComment, 'Comment')
+  assert.equal(zh.resetView, '重置视图')
+  assert.equal(en.resetView, 'Reset view')
+  assert.equal(fill(zh.filterSummary, { shown: '2', total: '9' }), '筛选中 2/9 行')
+  assert.equal(fill(en.hiddenSummary, { count: '2' }), '2 columns hidden')
 })
 
 test('fixable server errors come with a next step', () => {

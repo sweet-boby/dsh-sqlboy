@@ -8,6 +8,7 @@ test('an absent config resolves to the documented defaults', () => {
   assert.equal(config.readOnly, true)
   assert.equal(config.maxRows, 100)
   assert.equal(config.maxStatements, 1)
+  assert.equal(config.columnMetadata, true)
   assert.equal(config.defaultConnectionId, null)
   assert.equal(config.defaultDatabase, null)
 })
@@ -19,6 +20,11 @@ test('valid overrides are kept', () => {
   assert.equal(config.maxRows, 500)
   assert.equal(config.maxStatements, 4)
   assert.equal(config.defaultDatabase, 'genesis')
+})
+
+test('catalog enrichment is switchable per deployment', () => {
+  assert.equal(resolveConfig({ columnMetadata: false }).columnMetadata, false)
+  assert.throws(() => resolveConfig({ columnMetadata: 'yes' }), /columnMetadata/u)
 })
 
 test('the row ceiling is the documented maximum', () => {

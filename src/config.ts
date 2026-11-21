@@ -19,6 +19,8 @@ export interface ResolvedConfig {
   readonly readOnly: boolean
   /** Statements allowed in one code block. */
   readonly maxStatements: number
+  /** Whether result headers may be enriched from the database catalog. */
+  readonly columnMetadata: boolean
   /** Connection preselected in the card. */
   readonly defaultConnectionId: string | null
   /** Database preselected in the card. */
@@ -54,6 +56,7 @@ export function resolveConfig(raw: unknown): ResolvedConfig {
     maxRows,
     readOnly: optionalBoolean(record, 'readOnly') ?? true,
     maxStatements,
+    columnMetadata: optionalBoolean(record, 'columnMetadata') ?? true,
     defaultConnectionId: optionalString(record, 'defaultConnectionId'),
     defaultDatabase: optionalString(record, 'defaultDatabase'),
   }

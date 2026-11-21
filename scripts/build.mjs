@@ -2,27 +2,48 @@
  * Build both halves.
  *
  * Host half: per-file ESM in lib/, so tests can import one module and the
- * profile can load it as a plain Node package.
+ * profile can load it as a plain Node package. Every module under src/ is
+ * emitted except the browser bundle entry, so a new file is never forgotten
+ * here.
  *
  * Browser half: one CJS bundle registered through the DSH client module loader
- * (`window.__ModuleLoader__.load({id, factory})`), which is the only shape the
+ * (window.__ModuleLoader__.load({id, factory})), which is the only shape the
  * Web shell materializes.
  */
 import { build } from 'esbuild'
-import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { readdir, readFile, writeFile, mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
 
 const PKG = 'dsh-sqlboy'
+
+/** The one module that is bundled instead of emitted per file. */
+const BUNDLE_ENTRY = join('src', 'client', 'index.ts')
+
+/**
+ * Every TypeScript module under a directory.
+ * @param directory - directory to walk.
+ * @returns paths relative to the repository root.
+ */
+async function modules(directory) {
+  const entries = await readdir(directory, { withFileTypes: true })
+  const found = []
+  for (const entry of entries) {
+    const path = join(directory, entry.name)
+    if (entry.isDirectory()) {
+      found.push(...await modules(path))
+      continue
+    }
+    if (entry.name.endsWith('.ts')) found.push(path)
+  }
+  return found
+}
+
+const entryPoints = (await modules('src')).filter(path => path !== BUNDLE_ENTRY).sort()
 
 await mkdir('lib', { recursive: true })
 
 await build({
-  entryPoints: ['src/index.ts', 'src/wire.ts', 'src/config.ts',
-    'src/domain/statement.ts', 'src/domain/sql-source.ts', 'src/domain/result-set.ts',
-    'src/application/execute-sql.ts', 'src/application/list-targets.ts', 'src/application/ports.ts',
-    'src/infrastructure/dbx/dbx-sql-gateway.ts', 'src/infrastructure/dbx/markdown-table.ts',
-    'src/infrastructure/cordis/tool-invoker.ts', 'src/infrastructure/http/routes.ts',
-    // Browser-half modules with no DOM dependency, so tests can import them.
-    'src/client/format.ts', 'src/client/i18n.ts', 'src/client/prefs.ts', 'src/client/detect.ts'],
+  entryPoints,
   outdir: 'lib',
   outbase: 'src',
   bundle: false,
@@ -33,7 +54,7 @@ await build({
 })
 
 await build({
-  entryPoints: ['src/client/index.ts'],
+  entryPoints: [BUNDLE_ENTRY],
   outfile: 'lib/client.js',
   bundle: true,
   minify: true,
@@ -51,4 +72,4 @@ if (!bundle.startsWith('window.__ModuleLoader__.load({id:"' + PKG + '",')) {
   throw new Error('client bundle does not register the ' + PKG + ' module id')
 }
 await writeFile('lib/client.js', bundle)
-console.log('built lib/index.js and lib/client.js (' + String(bundle.length) + ' bytes of browser code)')
+console.log('built ' + String(entryPoints.length) + ' host modules and lib/client.js (' + String(bundle.length) + ' bytes of browser code)')

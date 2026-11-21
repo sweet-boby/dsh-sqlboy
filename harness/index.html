@@ -13,7 +13,7 @@
     margin: 0; padding: 28px 32px 60px; background: #fff; color: var(--dsw-alias-label-primary);
     font-family: -apple-system, "PingFang SC", system-ui, sans-serif; font-size: 14px;
   }
-  .turn { max-width: 860px; }
+  .turn { max-width: 900px; }
   .who { font-size: 12px; color: var(--dsw-alias-label-tertiary); margin-bottom: 6px; }
   p { margin: 0 0 12px; line-height: 1.65; }
   .md-code-block {
@@ -51,9 +51,24 @@ LIMIT 50;</code></pre></div>
   </div>
 
   <div class="spacer"></div>
+  <p>一个块里有多条语句时，用鼠标选中要跑的那条，按钮会变成「运行选中」：</p>
+
+  <!-- Card 2: several statements, one of them selected with the mouse -->
+  <div class="md-code-block" id="card-multi">
+    <div data-code-block-banner><span>sql</span><span>复制</span></div>
+    <div data-code-block-content><pre><code><span class="line">-- 第一，先看订单总量</span>
+<span class="line">SELECT COUNT(*) AS total FROM orders;</span>
+<span class="line"></span>
+<span class="line">-- 第二，再看队列积压</span>
+<span class="line">SELECT status, COUNT(*) AS n</span>
+<span class="line">FROM order_queue</span>
+<span class="line">GROUP BY status;</span></code></pre></div>
+  </div>
+
+  <div class="spacer"></div>
   <p>如果连接不在白名单里，执行会直接报错，卡片会把错误原文带出来：</p>
 
-  <!-- Card 2: a SQL fence whose run fails at the connection -->
+  <!-- Card 3: a SQL fence whose run fails at the connection -->
   <div class="md-code-block" id="card-fail">
     <div data-code-block-banner><span>mysql</span><span>复制</span></div>
     <div data-code-block-content><pre><code>-- FAIL 触发错误分支
@@ -62,7 +77,7 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
 
   <div class="spacer"></div>
 
-  <!-- Card 3: not SQL, must stay untouched -->
+  <!-- Card 4: not SQL, must stay untouched -->
   <div class="md-code-block" id="card-other">
     <div data-code-block-banner><span>python</span><span>复制</span></div>
     <div data-code-block-content><pre><code>def fetch():
@@ -77,7 +92,7 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
 
   const CONFIG = {
     token: 'harness', serverName: 'dbx', readOnly: true, maxRows: 100, maxRowsCeiling: 1000,
-    maxStatements: 1, defaultConnectionId: 'c-dev', defaultDatabase: null,
+    maxStatements: 1, columnMetadata: true, defaultConnectionId: 'c-dev', defaultDatabase: null,
   }
 
   const CONNECTIONS = {
@@ -115,6 +130,19 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
     },
   }
 
+  // What dbx_describe_table answers for orders + customers.
+  const COLUMNS = {
+    ok: true,
+    columns: [
+      { name: 'order_id', type: 'varchar(32)', nullable: false, defaultValue: null, comment: '订单号', primaryKey: true, table: 'order_center.orders' },
+      { name: 'customer', type: 'varchar(64)', nullable: true, defaultValue: null, comment: '客户昵称', primaryKey: false, table: 'user_center.customers' },
+      { name: 'amount', type: 'decimal(12,2)', nullable: false, defaultValue: '0.00', comment: '订单金额（含运费）', primaryKey: false, table: 'order_center.orders' },
+      { name: 'paid', type: 'tinyint(1)', nullable: false, defaultValue: '0', comment: '是否已支付', primaryKey: false, table: 'order_center.orders' },
+      { name: 'created_at', type: 'datetime', nullable: false, defaultValue: null, comment: '下单时间', primaryKey: false, table: 'order_center.orders' },
+      { name: 'note', type: 'varchar(255)', nullable: true, defaultValue: null, comment: '备注', primaryKey: false, table: 'order_center.orders' },
+    ],
+  }
+
   const FAILURE = {
     ok: false,
     failure: { code: 'gateway-error', detail: 'MySQL connection failed: Input/output error: connection closed' },
@@ -127,6 +155,7 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
     if (path.endsWith('/config.json')) return reply(CONFIG)
     if (path.endsWith('/connections')) return reply(CONNECTIONS)
     if (path.endsWith('/databases')) return reply({ ok: true, databases: ['order_center', 'user_center', 'report_dw'] })
+    if (path.endsWith('/columns')) return reply(COLUMNS)
     if (path.endsWith('/execute')) {
       return reply(body().sql.includes('-- FAIL') ? FAILURE : SUCCESS)
     }
@@ -145,11 +174,37 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
     subscribe: () => () => {},
   }
   exports.apply({ inject: (services, register) => register({ get: () => localeRuntime }) })
-  // Settle long enough for the 350ms fence timer, then run the first card.
-  setTimeout(() => {
-    document.querySelector('#card-ok + .dsb-root .dsb-run').click()
-    document.querySelector('#card-fail + .dsb-root .dsb-run').click()
-  }, 600)
+
+  const step = (delay, run) => new Promise(resolve => {
+    setTimeout(() => { run(); resolve() }, delay)
+  })
+
+  // Settle long enough for the 350ms fence timer, then drive the cards.
+  awaitDelivery()
+  async function awaitDelivery() {
+    await step(600, () => {})
+    const okCard = document.querySelector('#card-ok + .dsb-root')
+    const failCard = document.querySelector('#card-fail + .dsb-root')
+    okCard.querySelector('.dsb-run').click()
+    failCard.querySelector('.dsb-run').click()
+    // The catalog lookup answers after the run, so give it a turn to land.
+    await step(400, () => {})
+    // Open one column menu, as a reader would by clicking the header.
+    const header = okCard.querySelector('th[data-column="2"] .dsb-th-main')
+    if (header) header.click()
+    // Select the second statement of the multi-statement block with the mouse.
+    const multi = document.querySelector('#card-multi + .dsb-root')
+    const lines = document.querySelectorAll('#card-multi .line')
+    const range = document.createRange()
+    range.setStart(lines[3].firstChild, 0)
+    range.setEnd(lines[6].firstChild, lines[6].firstChild.length)
+    const selection = window.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+    document.dispatchEvent(new Event('selectionchange'))
+    await step(300, () => {})
+    window.__HARNESS_READY__ = true
+  }
 </script>
 </body>
 </html>

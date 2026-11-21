@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import { test } from 'node:test'
 import { registerRoutes } from '../lib/infrastructure/http/routes.js'
 import {
-  CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, TOKEN_HEADER,
+  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, TOKEN_HEADER,
 } from '../lib/wire.js'
 
 const CONFIG = {
@@ -13,6 +13,7 @@ const CONFIG = {
   maxRows: 100,
   maxRowsCeiling: 1000,
   maxStatements: 1,
+  columnMetadata: true,
   defaultConnectionId: null,
   defaultDatabase: null,
 }
@@ -49,7 +50,14 @@ async function boot(overrides = {}) {
     async connections() { return { ok: true, targets: [] } },
     async databases() { return { ok: true, databases: ['genesis'] } },
   }
-  const dispose = registerRoutes({ server, executeSql, listTargets, config: CONFIG })
+  const describeSeen = []
+  const describeColumns = overrides.describeColumns ?? {
+    async run(command, signal) {
+      describeSeen.push({ command, signal })
+      return []
+    },
+  }
+  const dispose = registerRoutes({ server, executeSql, listTargets, describeColumns, config: CONFIG })
   const http = createServer((req, res) => {
     const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
     const handler = handlers.get(path)
@@ -64,7 +72,7 @@ async function boot(overrides = {}) {
   const { port } = http.address()
   const url = 'http://127.0.0.1:' + String(port)
   return {
-    url, seen, dispose,
+    url, seen, describeSeen, dispose,
     async close() {
       dispose()
       await new Promise(resolve => { http.close(resolve) })
@@ -250,6 +258,73 @@ test('a failing use case answers 502 with its code and detail', async () => {
     })
     assert.equal(response.status, 502)
     assert.deepEqual(await response.json(), { ok: false, failure: { code: 'read-only-blocked', detail: '' } })
+  } finally {
+    await app.close()
+  }
+})
+
+test('columns enrich the headers without a token-less request getting through', async () => {
+  const app = await boot()
+  try {
+    const denied = await post(app.url + COLUMNS_PATH, { sql: 'SELECT id FROM t', connectionId: 'c1', database: null })
+    assert.equal(denied.status, 403)
+    assert.equal(app.describeSeen.length, 0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('columns pass the executed source and its target through, and answer inline', async () => {
+  const columns = [{ name: 'id', type: 'bigint(20)', nullable: false, defaultValue: null, comment: '主键ID', primaryKey: true, table: 'genesis.t' }]
+  const app = await boot({
+    describeColumns: {
+      async run() { return columns },
+    },
+  })
+  try {
+    const response = await post(
+      app.url + COLUMNS_PATH,
+      { sql: 'SELECT id FROM t', connectionId: 'c1', database: 'genesis' },
+      { [TOKEN_HEADER]: 'tok' },
+    )
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { ok: true, columns })
+  } finally {
+    await app.close()
+  }
+})
+
+test('the columns route validates its body before the lookup runs', async () => {
+  const app = await boot()
+  try {
+    const response = await post(app.url + COLUMNS_PATH, '{"sql":"SELECT 1"}', { [TOKEN_HEADER]: 'tok' })
+    assert.equal(response.status, 400)
+    assert.equal(app.describeSeen.length, 0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a cross-origin columns request is refused', async () => {
+  const app = await boot()
+  try {
+    const response = await post(
+      app.url + COLUMNS_PATH,
+      { sql: 'SELECT 1 FROM t', connectionId: 'c1', database: null },
+      { [TOKEN_HEADER]: 'tok', origin: 'http://evil.example' },
+    )
+    assert.equal(response.status, 403)
+  } finally {
+    await app.close()
+  }
+})
+
+test('the columns route answers GET with a 405', async () => {
+  const app = await boot()
+  try {
+    const response = await fetch(app.url + COLUMNS_PATH, { headers: { [TOKEN_HEADER]: 'tok' } })
+    assert.equal(response.status, 405)
+    assert.equal(response.headers.get('allow'), 'POST')
   } finally {
     await app.close()
   }
