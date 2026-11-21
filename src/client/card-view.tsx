@@ -1,4 +1,5 @@
 import type { RefCallback } from 'react'
+import { createPortal } from 'react-dom'
 import type { ConnectionTarget } from '../domain/result-set.js'
 import type { GridCopy } from './grid.js'
 import { SearchablePicker } from './searchable-picker.js'
@@ -9,6 +10,7 @@ export interface CardViewProps {
   readonly editorHost: RefCallback<HTMLDivElement>
   readonly resultHost: RefCallback<HTMLDivElement>
   readonly modeButton: RefCallback<HTMLButtonElement>
+  readonly originalToolbar: HTMLElement | null
   readonly open: boolean
   readonly modified: boolean
   readonly catalogHint: boolean
@@ -36,17 +38,7 @@ export interface CardViewProps {
 /** The edit surface, run controls, and result mount follow the host’s original fence. */
 export function CardView({ copy: d, ...p }: CardViewProps) {
   const run = p.busy ? d.cancel : p.selected ? d.runSelection : d.run
-  return <>
-    <section className="dsb-editor" aria-label={d.editorLabel} hidden={!p.open}>
-      <div className="dsb-editor-head">
-        <span className="dsb-editor-lang">{p.label}</span>
-        {p.modified ? <span className="dsb-editor-badge">{d.modified}</span> : null}
-        <span className="dsb-shortcuts">{d.editorHint}</span>
-        {p.modified ? <button type="button" className="dsb-action" title={d.revertHint} onClick={p.onRevert}>{d.revert}</button> : null}
-      </div>
-      <div className="dsb-editor-cm" ref={p.editorHost} />
-      {p.catalogHint ? <div className="dsb-editor-catalog-hint" role="status">{d.completionNeedsDatabase}</div> : null}
-    </section>
+  const toolbar = (
     <div className="dsb-bar" onKeyDown={event => { p.onShortcut(event.nativeEvent) }}>
       <div className="dsb-run-controls">
         <button type="button" className="dsb-run" data-busy={p.busy} title={p.busy ? d.cancel : d.runHint}
@@ -78,6 +70,20 @@ export function CardView({ copy: d, ...p }: CardViewProps) {
       </div>
       <span className="dsb-chip" data-tone={p.refused ? 'warn' : undefined} title={p.chipHint}>{p.chip}</span>
     </div>
+  )
+  return <>
+    <section className="dsb-editor" aria-label={d.editorLabel} hidden={!p.open}>
+      <div className="dsb-editor-head">
+        <span className="dsb-editor-lang">{p.label}</span>
+        {p.modified ? <span className="dsb-editor-badge">{d.modified}</span> : null}
+        <span className="dsb-shortcuts">{d.editorHint}</span>
+        {p.open ? toolbar : null}
+        {p.modified ? <button type="button" className="dsb-action" title={d.revertHint} onClick={p.onRevert}>{d.revert}</button> : null}
+      </div>
+      <div className="dsb-editor-cm" ref={p.editorHost} />
+      {p.catalogHint ? <div className="dsb-editor-catalog-hint" role="status">{d.completionNeedsDatabase}</div> : null}
+    </section>
+    {!p.open ? p.originalToolbar ? createPortal(toolbar, p.originalToolbar) : toolbar : null}
     <div ref={p.resultHost} />
   </>
 }

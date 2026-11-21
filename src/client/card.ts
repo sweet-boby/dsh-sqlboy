@@ -67,6 +67,7 @@ export class SqlCard {
   /** Plugin-owned sibling after the original code block. */
   readonly root: HTMLElement
   private readonly react: Root
+  private readonly toolbarMount: HTMLDivElement
   private editor: SqlEditor | null = null
   private editorHost: HTMLDivElement | null = null
   private modeButton: HTMLButtonElement | null = null
@@ -102,8 +103,11 @@ export class SqlCard {
     this.root.className = 'dsb-root dsb-card-body'
     this.root.dataset.dshSqlRunner = 'card'
     this.react = createRoot(this.root)
+    this.toolbarMount = document.createElement('div')
+    this.toolbarMount.className = 'dsb-root dsb-banner-toolbar'
     this.panel = new ResultPanel(deps.copy)
     this.originalButtons = new OriginalStatementButtons(fence.card, deps.copy.dictionary.runStatement, sql => { if (!this.open) void this.run(sql) })
+    this.attachToolbar()
     this.attach()
     this.render()
     void this.fillConnections()
@@ -114,6 +118,16 @@ export class SqlCard {
     const { card } = this.fence
     if (card.nextElementSibling !== this.root) card.after(this.root)
     card.addEventListener('keydown', this.onShortcut)
+    if (this.attachToolbar()) this.render()
+  }
+
+  /** Keep the portal in the current banner if the Host replaces it. */
+  private attachToolbar(): boolean {
+    const banner = this.fence.card.querySelector('[data-code-block-banner]')
+    if (banner === this.toolbarMount.parentElement) return false
+    if (banner === null) this.toolbarMount.remove()
+    else banner.insertBefore(this.toolbarMount, banner.lastElementChild)
+    return true
   }
 
   /** Match the plugin-owned mount during host reconciliation. */
@@ -150,6 +164,7 @@ export class SqlCard {
       editorHost: this.bindEditor,
       resultHost: this.bindResult,
       modeButton: this.bindMode,
+      originalToolbar: this.toolbarMount.parentElement === null ? null : this.toolbarMount,
       open: this.open,
       modified,
       catalogHint: this.open && this.deps.catalog.enabled && !this.loadingDatabases && target.connectionId !== '' && target.database === null,
@@ -231,6 +246,7 @@ export class SqlCard {
     this.originalButtons.dispose()
     this.editor?.dispose()
     this.react.unmount()
+    this.toolbarMount.remove()
     this.panel.dispose()
     this.root.remove()
   }

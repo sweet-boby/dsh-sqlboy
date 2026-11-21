@@ -39,8 +39,8 @@ const BANNER_SELECTOR = '[data-code-block-banner]'
  */
 export function readLabel(card: HTMLElement): string | null {
   const banner = card.querySelector(BANNER_SELECTOR)
-  const span = banner === null ? null : banner.querySelector('span')
-  const text = span === null ? null : span.textContent
+  const heading = banner?.firstElementChild
+  const text = heading?.querySelector('span')?.textContent ?? heading?.textContent ?? null
   if (text === null) return null
   const trimmed = text.trim()
   return trimmed.length === 0 ? null : trimmed.toLowerCase()

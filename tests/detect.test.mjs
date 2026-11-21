@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { decideFenceLanguage } from '../lib/client/detect.js'
+import { decideFenceLanguage, readLabel } from '../lib/client/detect.js'
+
+test('the fence language comes from the heading, not the injected toolbar', () => {
+  const card = { querySelector: () => ({
+    firstElementChild: { querySelector: () => null, textContent: ' SQL ' },
+    querySelector: () => ({ textContent: 'Run' }),
+  }) }
+  assert.equal(readLabel(card), 'sql')
+})
 
 test('a SQL label wins outright', () => {
   assert.equal(decideFenceLanguage('sql', 'SELECT 1'), 'sql')

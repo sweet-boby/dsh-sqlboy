@@ -16,13 +16,16 @@ function render(state, extra = {}) {
   }))
 }
 
-test('the editor precedes the compact run bar, and results follow it', () => {
+test('the editor keeps run controls in its header, with a fallback for original blocks without a header', () => {
   for (const open of [false, true]) {
     const html = renderToStaticMarkup(createElement(CardView, {
       copy, open, modified: false, label: 'sql', connection: '', database: '', targets: [], databases: [],
       chip: 'SELECT · read-only', editorHost: noop, modeButton: noop, resultHost: noop,
     }))
-    assert.match(html, /<section class="dsb-editor".*<div class="dsb-bar".*<\/div><div><\/div>$/)
+    assert.equal((html.match(/class="dsb-bar"/g) ?? []).length, 1)
+    const bar = html.indexOf('class="dsb-bar"')
+    assert.equal(bar < html.indexOf('class="dsb-editor-cm"'), open)
+    assert.match(html, /<div><\/div>$/)
     assert.match(html, /<button[^>]*aria-label="Connection: No connections"/)
     assert.match(html, /<button[^>]*aria-label="Database: Connection default"/)
     assert.match(html, open ? />Original<\/button>/ : />Edit<\/button>/)
