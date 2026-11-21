@@ -31,22 +31,24 @@ const policy = { enabled: true, maxTables: 4 }
 
 test('every table the statement names is described, in statement order', async () => {
   const gateway = fakeGateway(command => [column(command.table.table + '_a')])
-  const columns = await new DescribeColumns(gateway, policy).run(
+  const outcome = await new DescribeColumns(gateway, policy).run(
     { sql: 'SELECT * FROM a JOIN b ON a.id = b.id', connectionId: 'c1', database: 'genesis' },
     signal(),
   )
   assert.deepEqual(gateway.asked.map(command => command.table.table), ['a', 'b'])
-  assert.deepEqual(columns.map(entry => entry.name), ['a_a', 'b_a'])
+  assert.deepEqual(outcome.columns.map(entry => entry.name), ['a_a', 'b_a'])
+  assert.equal(outcome.attempted, 2)
+  assert.deepEqual(outcome.failures, [])
 })
 
 test('two tables sharing a column name keep the first one named', async () => {
   const gateway = fakeGateway(command => [column('id', command.table.qualified)])
-  const columns = await new DescribeColumns(gateway, policy).run(
+  const outcome = await new DescribeColumns(gateway, policy).run(
     { sql: 'SELECT * FROM a JOIN b ON a.id = b.id', connectionId: 'c1', database: null },
     signal(),
   )
-  assert.equal(columns.length, 1)
-  assert.equal(columns[0].table, 'a')
+  assert.equal(outcome.columns.length, 1)
+  assert.equal(outcome.columns[0].table, 'a')
 })
 
 test('a table the catalog cannot answer costs nothing', async () => {
@@ -56,11 +58,25 @@ test('a table the catalog cannot answer costs nothing', async () => {
       return [column('id', command.table.qualified)]
     },
   }
-  const columns = await new DescribeColumns(gateway, policy).run(
+  const outcome = await new DescribeColumns(gateway, policy).run(
     { sql: 'SELECT * FROM ghost JOIN b ON 1 = 1', connectionId: 'c1', database: null },
     signal(),
   )
-  assert.deepEqual(columns.map(entry => entry.name), ['id'])
+  assert.deepEqual(outcome.columns.map(entry => entry.name), ['id'])
+  // The failure is reported, not swallowed: a header without a type has a reason.
+  assert.equal(outcome.failures.length, 1)
+  assert.match(outcome.failures[0], /ghost.*doesn't exist/u)
+})
+
+test('a table the catalog knows nothing about is reported as such', async () => {
+  const gateway = fakeGateway(() => [])
+  const outcome = await new DescribeColumns(gateway, policy).run(
+    { sql: 'SELECT * FROM media_ad_account', connectionId: 'c1', database: 'genesis' },
+    signal(),
+  )
+  assert.deepEqual(outcome.columns, [])
+  assert.equal(outcome.attempted, 1)
+  assert.match(outcome.failures[0], /media_ad_account: no such table/u)
 })
 
 test('a disabled policy and a statement with no table both stay offline', async () => {
@@ -73,8 +89,10 @@ test('a disabled policy and a statement with no table both stay offline', async 
     { sql: 'SELECT 1', connectionId: 'c1', database: null },
     signal(),
   )
-  assert.deepEqual(off, [])
-  assert.deepEqual(none, [])
+  assert.deepEqual(off.columns, [])
+  assert.deepEqual(none.columns, [])
+  assert.equal(off.attempted, 0)
+  assert.equal(none.attempted, 0)
   assert.equal(gateway.asked.length, 0)
 })
 
@@ -95,9 +113,9 @@ test('cancellation stops before the next lookup', async () => {
       return [column('id')]
     },
   }
-  const columns = await new DescribeColumns(gateway, policy).run(
+  const outcome = await new DescribeColumns(gateway, policy).run(
     { sql: 'SELECT * FROM a JOIN b ON 1 = 1', connectionId: 'c1', database: null },
     controller.signal,
   )
-  assert.equal(columns.length, 1)
+  assert.equal(outcome.columns.length, 1)
 })

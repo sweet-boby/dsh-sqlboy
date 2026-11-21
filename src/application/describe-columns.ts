@@ -14,7 +14,7 @@
 
 import type { ColumnMeta } from '../domain/column-meta.js'
 import { extractTableRefs, type TableRef } from '../domain/sql-table.js'
-import type { SqlGateway } from './ports.js'
+import { GatewayError, type SqlGateway } from './ports.js'
 
 /** Which tables a lookup may read, and whether it runs at all. */
 export interface DescribeColumnsPolicy {
@@ -34,6 +34,16 @@ export interface DescribeColumnsCommand {
   readonly database: string | null
 }
 
+/** What one attempt at the catalog produced. */
+export interface DescribeOutcome {
+  /** Entries merged across the tables that answered. */
+  readonly columns: readonly ColumnMeta[]
+  /** Tables the statement named, up to the policy limit. */
+  readonly attempted: number
+  /** Verbatim text from each table the catalog could not describe. */
+  readonly failures: readonly string[]
+}
+
 /** Column facts for one result, merged across the tables the statement named. */
 export class DescribeColumns {
   /**
@@ -46,18 +56,23 @@ export class DescribeColumns {
    * Look up every column the statement can name.
    * @param command - source, connection, and database.
    * @param signal - cancellation owned by the HTTP request.
-   * @returns catalog entries; empty when nothing could be resolved.
+   * @returns entries for the tables that answered, plus what did not.
    */
-  async run(command: DescribeColumnsCommand, signal: AbortSignal): Promise<readonly ColumnMeta[]> {
-    if (!this.policy.enabled || command.connectionId.length === 0) return []
+  async run(command: DescribeColumnsCommand, signal: AbortSignal): Promise<DescribeOutcome> {
+    const empty: DescribeOutcome = { columns: [], attempted: 0, failures: [] }
+    if (!this.policy.enabled || command.connectionId.length === 0) return empty
     const refs = extractTableRefs(command.sql, this.policy.maxTables)
-    if (refs.length === 0) return []
+    if (refs.length === 0) return empty
     const merged: ColumnMeta[] = []
     const seen = new Set<string>()
+    const failures: string[] = []
+    let attempted = 0
     for (const table of refs) {
-      if (signal.aborted) return merged
-      const columns = await this.describe(command, table, signal)
-      for (const column of columns) {
+      if (signal.aborted) break
+      attempted += 1
+      const described = await this.describe(command, table, signal)
+      if (described.failure.length > 0) failures.push(described.failure)
+      for (const column of described.columns) {
         // Two joined tables can share a column name; the first table the
         // statement named keeps it, and the entry names its table either way.
         const key = column.name.toLowerCase()
@@ -66,23 +81,25 @@ export class DescribeColumns {
         merged.push(column)
       }
     }
-    return merged
+    return { columns: merged, attempted, failures }
   }
 
-  /** Describe one table, reporting nothing when the lookup cannot answer. */
+  /** Describe one table, reporting why it could not when it cannot. */
   private async describe(
     command: DescribeColumnsCommand,
     table: TableRef,
     signal: AbortSignal,
-  ): Promise<readonly ColumnMeta[]> {
+  ): Promise<{ readonly columns: readonly ColumnMeta[]; readonly failure: string }> {
     try {
-      return await this.gateway.describeTable(
+      const columns = await this.gateway.describeTable(
         { connectionId: command.connectionId, database: command.database, table },
         signal,
       )
-    } catch {
+      return { columns, failure: columns.length === 0 ? table.qualified + ': no such table' : '' }
+    } catch (error) {
       // A name the catalog does not know costs the header its type line, nothing more.
-      return []
+      if (error instanceof GatewayError) return { columns: [], failure: table.qualified + ': ' + error.message }
+      return { columns: [], failure: table.qualified + ': ' + (error instanceof Error ? error.message : '') }
     }
   }
 }

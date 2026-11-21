@@ -20,7 +20,7 @@ export type CopyKey =
   | 'yes' | 'no' | 'copyColumnName' | 'copyColumnValues' | 'sortAsc' | 'sortDesc' | 'sortClear'
   | 'filterColumn' | 'filterApply' | 'filterClear' | 'hideColumn' | 'showAllColumns'
   | 'resetView' | 'filterSummary' | 'hiddenSummary' | 'resizeHint' | 'emptyComment'
-  | 'copyColumnComment' | 'catalogFailed'
+  | 'copyColumnComment' | 'catalogFailed' | 'catalogStale'
 
 const ZH: Record<CopyKey, string> = {
   run: '运行',
@@ -95,6 +95,7 @@ const ZH: Record<CopyKey, string> = {
   emptyComment: '（无注释）',
   copyColumnComment: '复制注释',
   catalogFailed: '列信息不可用（{reason}）：类型与注释不显示',
+  catalogStale: '列信息不可用：Host 半是旧版本，重启 DSH 后生效',
 }
 
 const EN: Record<CopyKey, string> = {
@@ -170,6 +171,7 @@ const EN: Record<CopyKey, string> = {
   emptyComment: '(no comment)',
   copyColumnComment: 'Copy comment',
   catalogFailed: 'Column info unavailable ({reason}) — types and comments are hidden',
+  catalogStale: 'Column info unavailable: the Host half predates this feature — restart DSH',
 }
 
 /** Failure-code copy for codes the card itself maps to a sentence. */

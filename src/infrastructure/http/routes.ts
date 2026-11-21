@@ -106,11 +106,16 @@ export function registerRoutes(deps: RouteDeps): () => void {
           writeFailure(res, 400, { code: 'gateway-error', detail: error instanceof Error ? error.message : '' })
           return
         }
-        const columns = await deps.describeColumns.run(
+        const outcome = await deps.describeColumns.run(
           { sql: body.sql, connectionId: body.connectionId, database: body.database },
           signal,
         )
-        const payload: ColumnsPayload = { ok: true, columns }
+        const payload: ColumnsPayload = {
+          ok: true,
+          columns: outcome.columns,
+          attempted: outcome.attempted,
+          failures: outcome.failures,
+        }
         writeJson(res, 200, payload)
       })
     } }),

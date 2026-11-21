@@ -111,6 +111,9 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
     token: 'harness', serverName: 'dbx', readOnly: true, maxRows: 100, maxRowsCeiling: 1000,
     maxStatements: 1, columnMetadata: true, defaultConnectionId: 'c-dev', defaultDatabase: null,
   }
+  // A Host half from before the catalog feature omits the key instead of setting
+  // it false; ?stale=1 reproduces that so the explanation can be checked.
+  if (location.search.includes('stale')) delete CONFIG.columnMetadata
 
   const CONNECTIONS = {
     ok: true,
@@ -197,7 +200,16 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
     if (path.endsWith('/config.json')) return reply(CONFIG)
     if (path.endsWith('/connections')) return reply(CONNECTIONS)
     if (path.endsWith('/databases')) return reply({ ok: true, databases: ['order_center', 'user_center', 'report_dw', 'genesis'] })
-    if (path.endsWith('/columns')) return reply(COLUMNS)
+    if (path.endsWith('/columns')) {
+      // ?failcatalog=1: the catalog answered, but not about this table.
+      if (location.search.includes('failcatalog')) {
+        return reply({
+          ok: true, columns: [], attempted: 1,
+          failures: ["genesis.media_ad_account: ERROR 1146 (42S02): Table 'genesis.media_ad_account' doesn't exist"],
+        })
+      }
+      return reply(COLUMNS)
+    }
     if (path.endsWith('/execute')) {
       const sql = body().sql
       if (sql.includes('-- FAIL')) return reply(FAILURE)

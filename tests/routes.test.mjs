@@ -278,7 +278,7 @@ test('columns pass the executed source and its target through, and answer inline
   const columns = [{ name: 'id', type: 'bigint(20)', nullable: false, defaultValue: null, comment: '主键ID', primaryKey: true, table: 'genesis.t' }]
   const app = await boot({
     describeColumns: {
-      async run() { return columns },
+      async run() { return { columns, attempted: 1, failures: [] } },
     },
   })
   try {
@@ -288,7 +288,7 @@ test('columns pass the executed source and its target through, and answer inline
       { [TOKEN_HEADER]: 'tok' },
     )
     assert.equal(response.status, 200)
-    assert.deepEqual(await response.json(), { ok: true, columns })
+    assert.deepEqual(await response.json(), { ok: true, columns, attempted: 1, failures: [] })
   } finally {
     await app.close()
   }

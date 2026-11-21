@@ -289,7 +289,12 @@ export class SqlCard {
       if (payload.ok) {
         this.panel.show(payload.result)
         this.status.textContent = ''
-        if (this.deps.config.columnMetadata && payload.result.columns.length > 0) {
+        // A Host half from before this feature omits the key entirely; that is a
+        // stale process, not a deployment choice, and the reader should be told
+        // instead of wondering why every header lost its type.
+        if (this.deps.config.columnMetadata === undefined) {
+          this.panel.setColumnMetaStale()
+        } else if (this.deps.config.columnMetadata && payload.result.columns.length > 0) {
           void this.enrich(sql, connectionId, database)
         }
       } else {
@@ -325,7 +330,7 @@ export class SqlCard {
     try {
       const payload = await describeColumns({ sql, connectionId, database }, controller.signal)
       if (this.disposed || this.catalog !== controller) return
-      if (payload.ok) this.panel.setColumnMeta(payload.columns)
+      if (payload.ok) this.panel.setColumnMeta(payload.columns, payload.failures)
       else this.panel.setColumnMetaFailure(payload.failure.detail)
     } catch {
       // A catalog that cannot answer only costs the header its type lines.

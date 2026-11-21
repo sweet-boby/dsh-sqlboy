@@ -80,7 +80,7 @@ export class ResultPanel {
   private readonly widths = new Map<number, number>()
   private result: ResultSet | null = null
   private catalog: readonly ColumnMeta[] = []
-  private catalogFailure = ''
+  private catalogNotice = ''
   private viewName: ResultView = 'table'
   private infoLines = true
   private selected: HTMLElement | null = null
@@ -193,10 +193,16 @@ export class ResultPanel {
   /**
    * Attach the catalog entries resolved for this result.
    * @param columns - entries matched to result columns by name.
+   * @param failures - verbatim text for tables the catalog could not describe.
    */
-  setColumnMeta(columns: readonly ColumnMeta[]): void {
+  setColumnMeta(columns: readonly ColumnMeta[], failures: readonly string[] = []): void {
     this.catalog = columns
-    this.catalogFailure = ''
+    // Entries exist and the reader can see them: no explanation needed. Nothing
+    // resolved while the catalog answered with errors: say which table failed,
+    // because a table the connection cannot see and a broken lookup look alike.
+    this.catalogNotice = columns.length === 0 && failures.length > 0
+      ? fill(this.copy.dictionary.catalogFailed, { reason: failures[0] ?? '' })
+      : ''
     this.infoButton.hidden = columns.length === 0
     this.widths.clear()
     if (this.viewName === 'table') this.renderBody()
@@ -209,7 +215,15 @@ export class ResultPanel {
    */
   setColumnMetaFailure(detail: string): void {
     this.catalog = []
-    this.catalogFailure = detail
+    this.catalogNotice = fill(this.copy.dictionary.catalogFailed, { reason: detail })
+    this.infoButton.hidden = true
+    this.renderBody()
+  }
+
+  /** Report that the Host half is older than this client, so headers stay plain. */
+  setColumnMetaStale(): void {
+    this.catalog = []
+    this.catalogNotice = this.copy.dictionary.catalogStale
     this.infoButton.hidden = true
     this.renderBody()
   }
@@ -217,7 +231,7 @@ export class ResultPanel {
   /** Forget the catalog entries, for example when a run failed. */
   clearColumnMeta(): void {
     this.catalog = []
-    this.catalogFailure = ''
+    this.catalogNotice = ''
     this.infoButton.hidden = true
   }
 
@@ -286,7 +300,7 @@ export class ResultPanel {
     if (result.truncated) notes.push(strong(d.truncated))
     if (result.ragged) notes.push(plain(d.raggedRows))
     if (result.truncatedCells > 0) notes.push(plain(fill(d.truncatedCells, { count: String(result.truncatedCells) })))
-    if (this.catalogFailure.length > 0) notes.push(plain(fill(d.catalogFailed, { reason: this.catalogFailure })))
+    if (this.catalogNotice.length > 0) notes.push(plain(this.catalogNotice))
     if (result.messages.length > 0) notes.push(plain(d.serverMessages + ': ' + result.messages.join(' · ')))
     const state = this.view.current
     if (state.filter !== null) {

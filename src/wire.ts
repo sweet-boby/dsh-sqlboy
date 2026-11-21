@@ -61,7 +61,14 @@ export type ExecutePayload =
 
 /** Columns response. */
 export type ColumnsPayload =
-  | { readonly ok: true; readonly columns: readonly ColumnMeta[] }
+  | {
+    readonly ok: true
+    readonly columns: readonly ColumnMeta[]
+    /** Tables the statement named, so an empty answer can be explained. */
+    readonly attempted: number
+    /** Verbatim text from each table the catalog could not describe. */
+    readonly failures: readonly string[]
+  }
   | { readonly ok: false; readonly failure: SqlFailure }
 
 /** Columns request body. */

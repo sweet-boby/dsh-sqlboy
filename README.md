@@ -127,6 +127,16 @@ DBX 的编辑器里，有选中就执行选中、没有选中就执行光标所�
 
 这一步是**尽力而为**：查不到表、语句里没有表名、被取消，都只是让表头没有类型行 —— 不会让已经拿到的行消失。
 
+但「尽力而为」不等于「装没事」。三种失败在结果下方各自说清楚：
+
+| 情况 | 结果下方的提示 |
+| --- | --- |
+| Host 半是旧版本（`/config.json` 里没有 `columnMetadata` 键） | 列信息不可用：Host 半是旧版本，重启 DSH 后生效 |
+| `/columns` 请求本身失败（404/405/500） | 列信息不可用（HTTP 404）：类型与注释不显示 |
+| 目录答了，但表查不到（表名不对、不在这个库） | 列信息不可用（`genesis.x`: ERROR 1146 …）：类型与注释不显示 |
+
+第一种最常遇到，也最难自己看出来：Host 半在**进程启动时**加载，改完代码只刷新浏览器换不掉路由表和配置。
+
 表头因此变成三行，和 DBX 的 `DataGridColumnHeader` 对齐：
 
 ```
@@ -195,7 +205,18 @@ dsh plugin --profile web add /Users/staff/myProject/dsh-sqlboy
 这会做三件事：把包加进 profile 的 `dependencies`（`link:`，改代码后重新 `npm run build` 即可生效）、
 把 `dsh-sqlboy` 加进 `dsh.profile.bundles`、然后 `pnpm install`。
 
-之后**重启 DSH**（浏览器端刷新页面）。卸载：
+之后**重启 DSH 进程**，再刷新页面。两者缺一不可：
+
+- Host 半（路由表、`/config.json` 的字段、MCP 网关）只在进程启动时加载，改代码后不重启就还是旧的；
+- 浏览器半由 Host 从 `lib/client.js` 提供，带 `&rev=<hash>` 缓存键，重启后 hash 才会变。
+
+判断跑的是不是新构建，不用猜：
+
+```sh
+curl -s http://127.0.0.1:3080/dsh-sqlboy/config.json | grep -c columnMetadata   # 1 才是新构建
+```
+
+卸载：
 
 ```sh
 dsh plugin --profile web remove dsh-sqlboy
