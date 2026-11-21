@@ -87,6 +87,26 @@ test('a transport-truncated cell loses only the marker, not the text', () => {
   assert.equal(long, 'z'.repeat(200))
 })
 
+test('the DBX row-cap footer does not add a cell to the last row', () => {
+  const table = parseToolText([
+    '| id | tail |',
+    '|---|---|',
+    '| 1 | NULL |',
+    '| 2 | 0 |',
+    '... (showing 2 rows; the 2-row cap was reached — the result may be truncated)',
+    '(2 rows, 843ms)',
+  ].join('\n'))
+  assert.deepEqual(table.rows.map(row => row.map(cell => cell.text)), [['1', 'NULL'], ['2', '0']])
+  assert.equal(table.ragged, false)
+  assert.equal(table.rowCount, 2)
+})
+
+test('footer-like text inside a multiline cell stays in that cell', () => {
+  const notice = '... (showing 2 rows; the 2-row cap was reached — the result may be truncated)'
+  const table = parseToolText(['| id | note |', '|---|---|', '| 1 | begin', notice, 'end |', '(1 rows, 5ms)'].join('\n'))
+  assert.equal(table.rows[0][1].text, ['begin', notice, 'end'].join('\n'))
+})
+
 test('server messages are collected from the tail', () => {
   const text = REAL_RESULT + '\n\nServer messages:\n- 1265 Data truncated\n- note two'
   assert.deepEqual(parseServerMessages(text), ['1265 Data truncated', 'note two'])

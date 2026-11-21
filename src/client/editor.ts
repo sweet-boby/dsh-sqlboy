@@ -15,7 +15,7 @@
  */
 
 import {
-  autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, startCompletion,
+  acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, closeCompletion, completionKeymap, startCompletion,
 } from '@codemirror/autocomplete'
 import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
@@ -165,6 +165,8 @@ export class SqlEditor {
   private readonly lang: HTMLElement
   private readonly badge: HTMLElement
   private readonly view: EditorView
+  private readonly catalogHint: HTMLElement
+  private targetRevision = 0
   private seeding = false
 
   /**
@@ -211,7 +213,11 @@ export class SqlEditor {
     })
     this.view.contentDOM.setAttribute('aria-label', dictionary.editorLabel)
 
-    this.surface.append(head, host)
+    this.catalogHint = document.createElement('div')
+    this.catalogHint.className = 'dsb-editor-catalog-hint'
+    this.catalogHint.setAttribute('role', 'status')
+    this.catalogHint.hidden = true
+    this.surface.append(head, host, this.catalogHint)
     this.element.append(this.surface)
   }
 
@@ -262,6 +268,22 @@ export class SqlEditor {
   /** Hide the editor; the draft stays in the document. */
   close(): void {
     this.surface.hidden = true
+    this.targetChanged()
+  }
+
+  /** Drop candidates from the previous catalog target. */
+  targetChanged(): void {
+    this.targetRevision += 1
+    closeCompletion(this.view)
+    this.updateCatalogHint()
+  }
+
+  /** Show why unqualified column completion needs a database. */
+  private updateCatalogHint(): void {
+    const target = this.schema.target()
+    const visible = this.isOpen && this.schema.catalog.enabled && target.connectionId !== '' && target.database === null
+    this.catalogHint.hidden = !visible
+    if (visible) this.catalogHint.textContent = this.dictionary.completionNeedsDatabase
   }
 
   /**
@@ -295,6 +317,8 @@ export class SqlEditor {
       MySQL.language,
       autocompletion({
         activateOnTyping: true,
+        // A visible candidate can be accepted immediately rather than falling through to indentation.
+        interactionDelay: 0,
         icons: true,
         maxRenderedOptions: 80,
         override: [(context: CompletionContext) => this.complete(context)],
@@ -310,6 +334,10 @@ export class SqlEditor {
         ...closeBracketsKeymap,
         ...completionKeymap,
         ...historyKeymap,
+        {
+          key: 'Tab',
+          run: view => !view.composing && view.state.selection.ranges.every(range => range.empty) && acceptCompletion(view),
+        },
         indentWithTab,
         { key: 'Escape', run: () => { this.callbacks.onExit(); return true } },
         ...defaultKeymap,
@@ -329,14 +357,17 @@ export class SqlEditor {
     const statement = statementAt(doc, context.pos)
     const bindings = tableBindings(statement)
     const target = this.schema.target()
+    const revision = this.targetRevision
+    const outdated = (): boolean => context.aborted || revision !== this.targetRevision
 
     const dotted = context.matchBefore(/[\w$`]+\.[\w$]*$/u)
     if (dotted !== null) {
       const dot = dotted.text.lastIndexOf('.')
       const qualifier = dotted.text.slice(0, dot).replace(/`/gu, '')
       const table = resolveQualifier(qualifier, bindings) ?? qualifier
+      if (target.database === null && !table.includes('.')) return null
       const columns = await this.schema.catalog.columns(target, table)
-      if (context.aborted) return null
+      if (outdated()) return null
       // An unknown qualifier completes nothing rather than offering keywords.
       return {
         from: dotted.from + dot + 1,
@@ -351,27 +382,28 @@ export class SqlEditor {
     const before = doc.slice(Math.max(0, from - 64), from)
     const tablesOnly = TABLE_POSITION.test(before + (word?.text ?? ''))
 
-    const tables = await this.schema.catalog.tables(target)
-    if (context.aborted) return null
-    const keywords = tablesOnly ? null : await KEYWORDS(context)
+    const columnTables = tablesOnly ? [] : [...new Set(bindings.map(binding => binding.table))]
+      .filter(table => target.database !== null || table.includes('.')).slice(0, 8)
+    if (this.schema.catalog.enabled && target.database === null && bindings.length > 0 &&
+        columnTables.length === 0 && !tablesOnly) return null
+
+    const [tables, lists, keywords] = await Promise.all([
+      target.database === null ? [] : this.schema.catalog.tables(target),
+      Promise.all(columnTables.map(table => this.schema.catalog.columns(target, table))),
+      tablesOnly ? null : KEYWORDS(context),
+    ])
+    if (outdated()) return null
     const options: Completion[] = keywords === null ? [] : keywords.options.map(option => ({ ...option, boost: -10 }))
-    options.push(...tables.map(table => ({
-      label: table.name,
-      type: 'class',
-      detail: table.comment,
-      boost: tablesOnly ? 20 : -5,
-    })))
-    if (!tablesOnly && bindings.length > 0) {
-      const lists = await Promise.all(bindings.map(binding => this.schema.catalog.columns(target, binding.table)))
-      if (context.aborted) return null
-      const seen = new Set<string>()
-      for (const list of lists) {
-        for (const column of list) {
-          const key = column.name.toLowerCase()
-          if (seen.has(key)) continue
-          seen.add(key)
-          options.push(columnOption(column, 15, bindings.length > 1 ? bareTable(column.table) : ''))
-        }
+    for (const table of tables) {
+      options.push({ label: table.name, type: 'class', detail: table.comment, boost: tablesOnly ? 20 : -5 })
+    }
+    const seen = new Set<string>()
+    for (const list of lists) {
+      for (const column of list) {
+        const key = column.name.toLowerCase()
+        if (seen.has(key)) continue
+        seen.add(key)
+        options.push(columnOption(column, 35, bindings.length > 1 ? bareTable(column.table) : ''))
       }
     }
     if (options.length === 0) return null

@@ -33,7 +33,7 @@ export class SchemaCatalog {
   /**
    * @param enabled - whether the Host half serves catalog facts at all.
    */
-  constructor(private readonly enabled: boolean) {}
+  constructor(readonly enabled: boolean) {}
 
   /**
    * Tables of the target database.

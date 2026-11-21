@@ -22,7 +22,7 @@ export type CopyKey =
   | 'resetView' | 'filterSummary' | 'hiddenSummary' | 'resizeHint' | 'emptyComment'
   | 'copyColumnComment' | 'catalogFailed' | 'catalogStale'
   | 'edit' | 'showOriginal' | 'editing' | 'modified' | 'revert' | 'editHint' | 'originalHint'
-  | 'revertHint' | 'editorLabel' | 'editorHint'
+  | 'revertHint' | 'editorLabel' | 'editorHint' | 'completionNeedsDatabase'
 
 const ZH: Record<CopyKey, string> = {
   run: '运行',
@@ -107,6 +107,7 @@ const ZH: Record<CopyKey, string> = {
   originalHint: '切回 AI 的原文；草稿会保留，再点编辑继续改',
   revertHint: '丢掉修改，恢复成 AI 给的 SQL',
   editorLabel: 'SQL 编辑器',
+  completionNeedsDatabase: '此连接没有默认库。请在下方选择数据库，或写成「库名.表名」来补全字段。',
   editorHint: '⌘/Ctrl+Enter 运行 · Alt+/ 补全 · Esc 回原文',
 }
 
@@ -193,6 +194,7 @@ const EN: Record<CopyKey, string> = {
   originalHint: 'Back to the original; the draft is kept for the next edit',
   revertHint: 'Discard the edits and restore the SQL from the reply',
   editorLabel: 'SQL editor',
+  completionNeedsDatabase: 'No default database. Select one below or use database.table to complete column names.',
   editorHint: '⌘/Ctrl+Enter run · Alt+/ complete · Esc original',
 }
 

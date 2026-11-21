@@ -15,7 +15,7 @@ function memoryStorage() {
 
 test('a choice is remembered per connection', () => {
   const prefs = createDatabasePrefs(memoryStorage())
-  assert.equal(prefs.get('c1'), null)
+  assert.equal(prefs.get('c1'), undefined)
   prefs.set('c1', 'genesis')
   prefs.set('c2', 'nova')
   assert.equal(prefs.get('c1'), 'genesis')
@@ -26,7 +26,21 @@ test('a null choice forgets the connection', () => {
   const prefs = createDatabasePrefs(memoryStorage())
   prefs.set('c1', 'genesis')
   prefs.set('c1', null)
-  assert.equal(prefs.get('c1'), null)
+  assert.equal(prefs.get('c1'), undefined)
+})
+
+test('a fresh card restores the last connection and its own database', () => {
+  const storage = memoryStorage()
+  const first = createDatabasePrefs(storage)
+  first.setTarget('mysql', 'genesis')
+  first.setTarget('starrocks', 'temp')
+  const next = createDatabasePrefs(storage)
+  assert.equal(next.lastConnection(), 'starrocks')
+  assert.equal(next.get('starrocks'), 'temp')
+  assert.equal(next.get('mysql'), 'genesis')
+  next.setTarget('starrocks', null)
+  assert.equal(createDatabasePrefs(storage).get('starrocks'), null)
+  assert.equal(createDatabasePrefs(storage).get('unknown'), undefined)
 })
 
 test('the same connection is stored once', () => {
@@ -41,7 +55,7 @@ test('the same connection is stored once', () => {
 test('memory is capped, keeping the newest entries', () => {
   const prefs = createDatabasePrefs(memoryStorage())
   for (let index = 0; index < 45; index += 1) prefs.set('c' + String(index), 'db')
-  assert.equal(prefs.get('c0'), null)
+  assert.equal(prefs.get('c0'), undefined)
   assert.equal(prefs.get('c44'), 'db')
 })
 
@@ -49,7 +63,7 @@ test('a corrupted store degrades to empty instead of throwing', () => {
   const storage = memoryStorage()
   storage.setItem('dsh-sqlboy/databases', 'not json')
   const prefs = createDatabasePrefs(storage)
-  assert.equal(prefs.get('c1'), null)
+  assert.equal(prefs.get('c1'), undefined)
   prefs.set('c1', 'genesis')
   assert.equal(prefs.get('c1'), 'genesis')
 })
@@ -60,12 +74,12 @@ test('a blocked store never breaks a run', () => {
     setItem() { throw new Error('denied') },
   }
   const prefs = createDatabasePrefs(blocked)
-  assert.equal(prefs.get('c1'), null)
+  assert.equal(prefs.get('c1'), undefined)
   prefs.set('c1', 'genesis')
 })
 
 test('no storage at all is tolerated', () => {
   const prefs = createDatabasePrefs(undefined)
   prefs.set('c1', 'genesis')
-  assert.equal(prefs.get('c1'), null)
+  assert.equal(prefs.get('c1'), undefined)
 })

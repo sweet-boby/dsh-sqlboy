@@ -66,6 +66,8 @@ export const CSS = [
   '.dsb-editor-badge{color:var(--dsb-accent);font-weight:600}',
   '.dsb-editor-badge[data-modified="true"]::before{content:"● "}',
   '.dsb-editor-cm{border-bottom-left-radius:inherit;border-bottom-right-radius:inherit;overflow:hidden}',
+  '.dsb-editor-catalog-hint{border-top:1px solid var(--dsb-border);padding:6px 14px;color:var(--dsb-text)}',
+  '.dsb-editor-catalog-hint[hidden]{display:none}',
   '.dsb-status{color:var(--dsb-dim);font-size:11px;white-space:nowrap}',
 
   '.dsb-result{margin:6px 0 0;border:1px solid var(--dsb-border);border-radius:var(--dsb-radius);',

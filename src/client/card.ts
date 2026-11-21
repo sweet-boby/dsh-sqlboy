@@ -76,7 +76,8 @@ export class SqlCard {
   private controller: AbortController | null = null
   private catalog: AbortController | null = null
   private disposed = false
-  private databasesFor: string | null = null
+  private databaseLoad = 0
+  private targets: readonly ConnectionTarget[] = []
   private readonly databasePrefs = createDatabasePrefs(safeStorage())
 
   /**
@@ -97,6 +98,7 @@ export class SqlCard {
     this.runButton = document.createElement('button')
     this.runButton.type = 'button'
     this.runButton.className = 'dsb-run'
+    this.runButton.disabled = true
     this.runButton.textContent = d.run
     this.runButton.title = d.runHint
     // Pressing the button must not collapse the selection it is about to run.
@@ -117,16 +119,14 @@ export class SqlCard {
       onRun: () => { void this.run() },
     }, {
       catalog: deps.catalog,
-      target: () => ({
-        connectionId: this.connectionSelect.value,
-        database: this.databaseSelect.value.length === 0 ? null : this.databaseSelect.value,
-      }),
+      target: () => this.completionTarget(),
     })
 
     this.connectionSelect = document.createElement('select')
     this.connectionSelect.className = 'dsb-select'
     this.connectionSelect.setAttribute('aria-label', d.connection)
     this.connectionSelect.addEventListener('change', () => {
+      this.databasePrefs.setConnection(this.connectionSelect.value)
       void this.refreshDatabases()
     })
 
@@ -138,7 +138,8 @@ export class SqlCard {
       const connectionId = this.connectionSelect.value
       if (connectionId.length === 0) return
       const chosen = this.databaseSelect.value
-      this.databasePrefs.set(connectionId, chosen.length === 0 ? null : chosen)
+      this.databasePrefs.setTarget(connectionId, chosen || null)
+      this.refreshEditorTarget()
     })
 
     this.chip = document.createElement('span')
@@ -238,7 +239,7 @@ export class SqlCard {
       this.editor.text = this.draft
       this.hideBlock(true)
       this.editor.open(this.fence.label)
-      this.warmCatalog()
+      this.refreshEditorTarget()
     }
     this.selection = null
     this.refreshRunLabel()
@@ -246,19 +247,22 @@ export class SqlCard {
     this.updateChip()
   }
 
-  /**
-   * Fetch the catalog facts the completion list will want, so the first
-   * keystroke does not wait for a round trip. Failure costs nothing: the list
-   * simply offers keywords only.
-   */
-  private warmCatalog(): void {
-    const target = {
-      connectionId: this.connectionSelect.value,
-      database: this.databaseSelect.value.length === 0 ? null : this.databaseSelect.value,
-    }
-    void this.deps.catalog.tables(target)
-    for (const ref of extractTableRefs(this.effectiveSql(), 8)) {
-      void this.deps.catalog.columns(target, ref.qualified)
+  /** Resolve the catalog database without changing the SQL execution target. */
+  private completionTarget() {
+    const connectionId = this.connectionSelect.value
+    const fallback = this.targets.find(target => target.id === connectionId)?.database
+    return { connectionId, database: this.databaseSelect.value || fallback || null }
+  }
+
+  /** Invalidate old candidates and prefetch the new target's metadata. */
+  private refreshEditorTarget(): void {
+    if (!this.editor.isOpen) return
+    this.editor.targetChanged()
+    if (!this.deps.config.completion) return
+    const target = this.completionTarget()
+    if (target.database !== null) void this.deps.catalog.tables(target)
+    for (const ref of extractTableRefs(this.editor.text, 8)) {
+      if (target.database !== null || ref.schema !== null) void this.deps.catalog.columns(target, ref.qualified)
     }
   }
 
@@ -347,45 +351,43 @@ export class SqlCard {
       this.runButton.disabled = true
       return
     }
+    this.targets = targets
     const options = targets.map(target => this.option(target.id, describeTarget(target)))
-    const preferred = selected.length > 0 ? selected : this.deps.config.defaultConnectionId ?? targets[0]?.id ?? ''
+    const preferred = [selected, this.databasePrefs.lastConnection(), this.deps.config.defaultConnectionId]
+      .find(id => targets.some(target => target.id === id))
     this.connectionSelect.replaceChildren(...options)
-    if (preferred.length > 0) this.connectionSelect.value = preferred
-    this.runButton.disabled = false
+    if (preferred !== undefined && preferred !== null) this.connectionSelect.value = preferred
     await this.refreshDatabases()
   }
 
-  /** Load the database list for the selected connection. */
+  /** Load the database list, ignoring responses from superseded selections. */
   private async refreshDatabases(): Promise<void> {
+    const load = ++this.databaseLoad
     const d = this.deps.copy.dictionary
     const connectionId = this.connectionSelect.value
-    if (connectionId.length === 0) {
-      this.databaseSelect.disabled = true
-      return
-    }
-    if (this.databasesFor !== connectionId) {
-      this.databasesFor = connectionId
-      this.setPlaceholder(this.databaseSelect, d.defaultDatabase)
-      this.databaseSelect.disabled = true
-      const payload = await listDatabases(connectionId)
-      if (this.disposed || this.connectionSelect.value !== connectionId) return
-      const options = [this.option('', d.defaultDatabase)]
-      if (payload.ok) {
-        for (const name of payload.databases) options.push(this.option(name, name))
+    this.setPlaceholder(this.databaseSelect, d.defaultDatabase)
+    this.runButton.disabled = true
+    if (connectionId.length === 0) return
+    const remembered = this.databasePrefs.get(connectionId)
+    const wanted = remembered === undefined ? this.deps.config.defaultDatabase : remembered
+    this.refreshEditorTarget()
+    const payload = await listDatabases(connectionId).catch(() => null)
+    if (this.disposed || load !== this.databaseLoad) return
+    const options = [this.option('', d.defaultDatabase)]
+    if (payload?.ok === true) {
+      for (const name of payload.databases) options.push(this.option(name, name))
+      if (wanted !== null && !payload.databases.includes(wanted) && remembered !== undefined) {
+        this.databasePrefs.set(connectionId, null)
       }
-      this.databaseSelect.replaceChildren(...options)
-      if (payload.ok) {
-        // A DBX connection often carries no default database, so the last choice
-        // on this connection wins over configuration, which wins over nothing.
-        const remembered = this.databasePrefs.get(connectionId)
-        const wanted = remembered ?? this.deps.config.defaultDatabase
-        if (wanted !== null && payload.databases.includes(wanted)) this.databaseSelect.value = wanted
-        if (wanted !== null && !payload.databases.includes(wanted) && remembered !== null) {
-          this.databasePrefs.set(connectionId, null)
-        }
-      }
+    } else if (wanted !== null) {
+      // A failed listing is not evidence that the saved database disappeared.
+      options.push(this.option(wanted, wanted))
     }
-    this.databaseSelect.disabled = this.databaseSelect.options.length <= 1
+    this.databaseSelect.replaceChildren(...options)
+    if (wanted !== null && options.some(option => option.value === wanted)) this.databaseSelect.value = wanted
+    this.databaseSelect.disabled = options.length <= 1
+    this.runButton.disabled = false
+    this.refreshEditorTarget()
   }
 
   /** Run, or cancel the run already in flight. */
@@ -394,6 +396,7 @@ export class SqlCard {
       this.controller.abort()
       return
     }
+    if (this.runButton.disabled) return
     const d = this.deps.copy.dictionary
     const connectionId = this.connectionSelect.value
     if (connectionId.length === 0) {

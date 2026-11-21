@@ -11,18 +11,29 @@
 
 /** Storage key holding the connection-id to database map. */
 const STORAGE_KEY = 'dsh-sqlboy/databases'
+const CONNECTION_KEY = 'dsh-sqlboy/connection'
 
 /** Most connections remembered; older entries fall off. */
 const MAX_ENTRIES = 40
 
 /** Remembered database choices. */
 export interface DatabasePrefs {
+  /** @returns The last explicitly selected connection. */
+  lastConnection(): string | null
+  /** @param connectionId - the connection selected in the picker. */
+  setConnection(connectionId: string): void
+  /**
+   * Remember the selected connection and its database together.
+   * @param connectionId - selected connection.
+   * @param database - selected database; null means connection default.
+   */
+  setTarget(connectionId: string, database: string | null): void
   /**
    * The database last used on a connection.
    * @param connectionId - connection to look up.
-   * @returns the remembered database, or null.
+   * @returns the remembered database, null for an explicit default, or undefined if never selected.
    */
-  get(connectionId: string): string | null
+  get(connectionId: string): string | null | undefined
   /**
    * Remember a choice; null forgets it.
    * @param connectionId - connection the choice belongs to.
@@ -32,7 +43,7 @@ export interface DatabasePrefs {
 }
 
 /** One remembered pair, as stored. */
-type Entry = [string, string]
+type Entry = [string, string | null]
 
 /**
  * Build the preference store.
@@ -48,7 +59,7 @@ export function createDatabasePrefs(storage: Storage | undefined): DatabasePrefs
       const parsed: unknown = JSON.parse(raw)
       if (!Array.isArray(parsed)) return []
       return parsed.filter((entry): entry is Entry =>
-        Array.isArray(entry) && entry.length === 2 && typeof entry[0] === 'string' && typeof entry[1] === 'string')
+        Array.isArray(entry) && entry.length === 2 && typeof entry[0] === 'string' && (typeof entry[1] === 'string' || entry[1] === null))
     } catch {
       return []
     }
@@ -61,10 +72,28 @@ export function createDatabasePrefs(storage: Storage | undefined): DatabasePrefs
       // A full or blocked store only costs the memory, never the run.
     }
   }
+  const setConnection = (connectionId: string): void => {
+    try {
+      storage?.setItem(CONNECTION_KEY, connectionId)
+    } catch {
+      // Storage may be disabled; the picker still works for this page.
+    }
+  }
   return {
-    get(connectionId: string): string | null {
-      const entry = read().find(([id]) => id === connectionId)
-      return entry === undefined ? null : entry[1]
+    lastConnection() {
+      try {
+        return storage?.getItem(CONNECTION_KEY) ?? null
+      } catch {
+        return null
+      }
+    },
+    setConnection,
+    setTarget(connectionId, database) {
+      setConnection(connectionId)
+      writeAll([...read().filter(([id]) => id !== connectionId), [connectionId, database]])
+    },
+    get(connectionId) {
+      return read().find(([id]) => id === connectionId)?.[1]
     },
     set(connectionId: string, database: string | null): void {
       const entries = read().filter(([id]) => id !== connectionId)

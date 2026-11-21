@@ -57,6 +57,9 @@ const ROW_TALLY = /^\((\d+) rows?, ([\d.]+)ms\)$/
 /** Older/other tally spelling kept for tolerance. */
 const ROW_TALLY_ALT = /^(\d+) row\(s\)$/
 
+/** Notice DBX prints between the last result row and its tally. */
+const ROW_CAP_NOTICE = /^\.\.\. \(showing \d+ rows?; the \d+-row cap was reached — the result may be truncated\)$/u
+
 /** Separator row of a Markdown table. */
 const SEPARATOR = /^\|?[\s:-]*(\|[\s:-]*)+\|?$/
 
@@ -184,6 +187,10 @@ export function parseToolText(text: string): ParsedTable | null {
     if (trimmed === '') break
     if (ROW_TALLY.test(trimmed) || ROW_TALLY_ALT.test(trimmed)) break
     if (trimmed.startsWith('Server messages:')) break
+    if (ROW_CAP_NOTICE.test(trimmed) && logical.at(-1)?.trimEnd().endsWith('|')) {
+      const next = (lines[index + 1] ?? '').trim()
+      if (ROW_TALLY.test(next) || ROW_TALLY_ALT.test(next)) break
+    }
     if (trimmed.startsWith('|')) logical.push(line)
     else if (logical.length > 0) logical[logical.length - 1] += '\n' + line
     else break
