@@ -67,6 +67,13 @@ function measure(text: string): number {
   return measureContext.measureText(text).width
 }
 
+/** Connection and table candidates from the executed SQL, not the current pickers. */
+export interface TableTarget {
+  readonly connectionId: string
+  readonly database: string | null
+  readonly tables: readonly string[]
+}
+
 /** The result panel under one SQL card. */
 export class ResultPanel {
   /** Root element the card appends. */
@@ -82,6 +89,7 @@ export class ResultPanel {
   private readonly popover = new Popover()
   private readonly widths = new Map<number, number>()
   private result: ResultSet | null = null
+  private tableTarget: TableTarget | undefined
   private timestampColumns = new Set<number>()
   private readonly dateFormatter = timestampFormatter()
   private catalog: readonly ColumnMeta[] = []
@@ -107,7 +115,8 @@ export class ResultPanel {
   }
 
   /** Show a successful result. */
-  show(result: ResultSet): void {
+  show(result: ResultSet, target?: TableTarget): void {
+    this.tableTarget = target
     this.result = result
     this.timestampColumns = new Set(result.columns.flatMap((name, index) =>
       isTimestampColumn(name, result.rows.map(row => row[index])) ? [index] : []))
@@ -249,6 +258,7 @@ export class ResultPanel {
     ].filter(part => part !== null).join(' · ')
     this.head.render(createElement(ResultToolbar, {
       copy: d, state: this.state, title, summary, view: this.viewName, info: this.infoLines,
+      tableTarget: this.tableTarget,
       hasCatalog: this.catalog.length > 0, canReset: this.view.isActive, copyState: this.copyState,
       onView: view => {
         if (this.state !== 'ok' || this.viewName === view) return

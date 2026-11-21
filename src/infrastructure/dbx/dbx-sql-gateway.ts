@@ -53,6 +53,26 @@ export class DbxSqlGateway implements SqlGateway {
     return parseColumns(parseToolText(outcome.text), command.table.qualified)
   }
 
+  /** Read the server's CREATE definition on supported engines, or null otherwise. */
+  async readTableDdl(command: DescribeTableCommand, signal: AbortSignal): Promise<{ text: string; truncated: boolean } | null> {
+    const targets = await this.listConnections(signal)
+    const engine = targets.find(target => target.id === command.connectionId)?.type.toLowerCase()
+    if (engine === undefined || !['mysql', 'mariadb', 'starrocks', 'doris', 'tidb', 'clickhouse'].includes(engine)) return null
+    signal.throwIfAborted()
+    const identifier = '`' + command.table.table.replaceAll('`', '``') + '`'
+    const args: Record<string, unknown> = {
+      connection_id: command.connectionId, sql: 'SHOW CREATE TABLE ' + identifier,
+      max_rows: 1, cell_char_limit: CELL_CHAR_LIMIT,
+    }
+    const database = command.table.schema ?? command.database
+    if (database !== null) args.database = database
+    const outcome = await this.options.invoker.call({ name: this.toolName('dbx_execute_query'), arguments: args, signal })
+    if (!outcome.ok) throw new GatewayError(outcome.code, outcome.detail)
+    const ddl = parseTableDdl(outcome.text)
+    if (ddl === null) throw new GatewayError('gateway-error', '')
+    return ddl
+  }
+
   /** @inheritdoc */
   async listTables(command: ListTablesCommand, signal: AbortSignal): Promise<TableInfo[]> {
     if (command.connectionId.length === 0) return []
@@ -218,4 +238,13 @@ function cellAt(row: readonly ResultCell[], index: number): string {
 /** An empty cell means "not reported" for connection metadata. */
 function emptyToNull(value: string): string | null {
   return value.length === 0 || value === 'NULL' ? null : value
+}
+
+/** Read the sole SHOW CREATE row; capture the final cell without splitting pipes inside SQL. */
+export function parseTableDdl(text: string): { text: string; truncated: boolean } | null {
+  const match = /^\|[^\n]*\|[ \t]*\r?\n\|[ :|\t-]+\|[ \t]*\r?\n\|[ \t]*(?:(?:[^|\n]+)\|[ \t]*)?(CREATE\s+[\s\S]*?)\s*\|[ \t]*\r?\n(?:\s*\.\.\. [^\n]*\n)?\s*(?:\(1 rows?, [\d.]+ms\)|1 row\(s\)|$)/im.exec(text)
+  const ddl = match?.[1]?.trimEnd()
+  if (!ddl) return null
+  const marker = /\s*\[chars \d+\.\.\d+; next cell_char_offset=\d+\]$/.exec(ddl)
+  return { text: marker === null ? ddl : ddl.slice(0, marker.index), truncated: marker !== null }
 }

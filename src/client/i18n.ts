@@ -16,9 +16,10 @@ export type CopyKey =
   | 'tooManyStatements' | 'cancelled' | 'gatewayError' | 'unauthorized' | 'statementLimit'
   | 'needsDatabase' | 'unknownTable' | 'raggedRows' | 'truncatedCells'
   | 'runStatement' | 'ambiguousSelection' | 'selection' | 'multiStatementHint' | 'columnInfo' | 'columnMenuTitle' | 'columnName'
-  | 'columnType' | 'columnComment' | 'columnNullable' | 'columnPrimary' | 'columnSource'
+  | 'columnType' | 'columnDefault' | 'columnComment' | 'columnNullable' | 'columnPrimary' | 'columnSource'
   | 'yes' | 'no' | 'copyColumnName' | 'copyColumnValues' | 'sortAsc' | 'sortDesc' | 'sortClear'
   | 'filterColumn' | 'filterApply' | 'filterClear' | 'hideColumn' | 'showAllColumns'
+  | 'tableDetails' | 'tableStructure' | 'tableDdl' | 'metadataLoading' | 'metadataFailed' | 'metadataHostUnavailable' | 'noTableColumns' | 'noTableDdl' | 'partialTableDdl'
   | 'showDateTime' | 'showTimestamp' | 'resetView' | 'filterSummary' | 'hiddenSummary' | 'resizeHint' | 'emptyComment'
   | 'copyColumnComment' | 'catalogFailed' | 'catalogStale'
   | 'edit' | 'showOriginal' | 'editing' | 'modified' | 'revert' | 'editHint' | 'originalHint'
@@ -91,6 +92,7 @@ const ZH: Record<CopyKey, string> = {
   columnType: '类型',
   columnComment: '注释',
   columnNullable: '可空',
+  columnDefault: '默认值',
   columnPrimary: '主键',
   columnSource: '来源表',
   yes: '是',
@@ -105,6 +107,15 @@ const ZH: Record<CopyKey, string> = {
   filterClear: '清除筛选',
   hideColumn: '隐藏此列',
   showAllColumns: '显示全部列',
+  tableDetails: '表结构 / DDL',
+  tableStructure: '表结构',
+  tableDdl: 'DDL',
+  metadataLoading: '正在读取表信息…',
+  metadataFailed: '无法读取表信息',
+  metadataHostUnavailable: '当前 DSH Web 进程未加载表详情接口。请重启 DSH Web 后刷新页面，再执行查询。',
+  noTableColumns: '未返回字段信息',
+  noTableDdl: '当前连接不支持读取 DDL',
+  partialTableDdl: 'DDL 超过 DBX 返回长度限制，以下为截断内容',
   showDateTime: '转日期',
   showTimestamp: '看原值',
   resetView: '重置视图',
@@ -193,6 +204,7 @@ const EN: Record<CopyKey, string> = {
   columnType: 'Type',
   columnComment: 'Comment',
   columnNullable: 'Nullable',
+  columnDefault: 'Default',
   columnPrimary: 'Primary key',
   columnSource: 'Source table',
   yes: 'Yes',
@@ -207,6 +219,15 @@ const EN: Record<CopyKey, string> = {
   filterClear: 'Clear filter',
   hideColumn: 'Hide this column',
   showAllColumns: 'Show all columns',
+  tableDetails: 'Structure / DDL',
+  tableStructure: 'Structure',
+  tableDdl: 'DDL',
+  metadataLoading: 'Loading table details…',
+  metadataFailed: 'Could not read table details',
+  metadataHostUnavailable: 'The running DSH Web process has not loaded the table details endpoint. Restart DSH Web, refresh, and run the query again.',
+  noTableColumns: 'No columns returned',
+  noTableDdl: 'This connection does not support reading DDL',
+  partialTableDdl: 'DBX truncated this DDL at its response limit',
   showDateTime: 'To date',
   showTimestamp: 'Raw value',
   resetView: 'Reset view',

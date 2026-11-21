@@ -1,5 +1,7 @@
 import { useState } from 'react'
-import type { CopyFormat, GridCopy, ResultView } from './grid.js'
+import type { CopyFormat, GridCopy, ResultView, TableTarget } from './grid.js'
+
+import { TableDetails } from './table-details.js'
 
 const VIEWS = [['table', 'table'], ['json', 'json'], ['text', 'raw']] as const
 const FORMATS = [['tsv', 'copyTsv'], ['json', 'copyJson'], ['markdown', 'copyMarkdown'], ['values', 'copyInsert']] as const
@@ -13,6 +15,7 @@ interface Props {
   readonly info: boolean
   readonly hasCatalog: boolean
   readonly canReset: boolean
+  readonly tableTarget?: TableTarget | undefined
   readonly copyState: 'idle' | 'copied' | 'failed'
   onView(view: ResultView): void
   onInfo(): void
@@ -37,6 +40,7 @@ export function ResultToolbar({ copy: d, ...p }: Props) {
       </div>
       {p.hasCatalog && p.view === 'table' ? <button type="button" className="dsb-action" aria-pressed={p.info}
         title={d.columnType + ' + ' + d.columnComment} onClick={p.onInfo}>{d.columnInfo}</button> : null}
+      {p.tableTarget && p.tableTarget.tables.length > 0 ? <TableDetails copy={d} target={p.tableTarget} /> : null}
       {p.canReset ? <button type="button" className="dsb-action" onClick={p.onReset}>{d.resetView}</button> : null}
       <div className="dsb-copy-group">
         <button type="button" className="dsb-action" onClick={() => { p.onCopy(format) }}>{d.copy}</button>

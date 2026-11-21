@@ -1,5 +1,5 @@
 /**
- * Host half of dsh-sqlboy: wires the use cases and the DBX gateway onto four
+ * Host half of dsh-sqlboy: wires the use cases and the DBX gateway onto
  * HTTP routes of the DSH web server. The browser half (lib/client.js) calls
  * those routes from the conversation.
  *
@@ -100,6 +100,7 @@ export function apply(ctx: SqlBoyContext, config?: unknown): void {
       listTargets,
       describeColumns,
       describeSchema,
+      tableDetails: gateway,
       config: runnerConfig,
     }),
     'dsh-sqlboy: HTTP routes',

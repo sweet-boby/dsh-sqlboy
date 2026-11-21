@@ -1,5 +1,5 @@
 /**
- * HTTP face of the Host half: five exact routes on the DSH web server, each
+ * HTTP face of the Host half: exact routes on the DSH web server, each
  * translating a request into one application call.
  *
  * Security posture: the routes live on the same origin as the DSH Web UI, so
@@ -15,17 +15,20 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { DescribeTableCommand } from '../../application/ports.js'
+import type { DbxSqlGateway } from '../dbx/dbx-sql-gateway.js'
+import { parseReference } from '../../domain/sql-table.js'
 import type { SqlFailure } from '../../domain/result-set.js'
 import type { DescribeColumns } from '../../application/describe-columns.js'
 import type { DescribeSchema } from '../../application/describe-schema.js'
 import type { ExecuteSql } from '../../application/execute-sql.js'
 import type { ListTargets } from '../../application/list-targets.js'
 import {
-  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, SCHEMA_PATH, TOKEN_HEADER,
+  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, SCHEMA_PATH, TABLE_DETAILS_PATH, TOKEN_HEADER,
 } from '../../wire.js'
 import type {
   ColumnsPayload, ColumnsRequestBody, ConnectionsPayload, DatabasesPayload, ExecutePayload,
-  ExecuteRequestBody, RunnerConfig, SchemaPayload, SchemaRequestBody,
+  ExecuteRequestBody, RunnerConfig, SchemaPayload, SchemaRequestBody, TableDetailsPart, TableDetailsPayload,
 } from '../../wire.js'
 
 /** Largest request body this route accepts, in bytes. */
@@ -60,6 +63,7 @@ export interface RouteDeps {
   readonly describeColumns: DescribeColumns
   /** Catalog lookup that feeds the editor's completion list. */
   readonly describeSchema: DescribeSchema
+  readonly tableDetails: Pick<DbxSqlGateway, 'describeTable' | 'readTableDdl'>
   /** Bootstrap facts, including the request token. */
   readonly config: RunnerConfig
 }
@@ -143,6 +147,32 @@ export function registerRoutes(deps: RouteDeps): () => void {
           columns: outcome.columns,
           failures: outcome.failures,
         }
+        writeJson(res, 200, payload)
+      })
+    } }),
+    deps.server.register({ kind: 'exact', path: TABLE_DETAILS_PATH, handler: (req, res) => {
+      if (!allowMethod(req, res, ['POST'])) return
+      if (!authorized(req, deps.config.token) || !sameOrigin(req)) return deny(res)
+      void withCancellation(res, async signal => {
+        let command: DescribeTableCommand
+        try {
+          const body: unknown = JSON.parse(await readBody(req))
+          if (typeof body !== 'object' || body === null) throw new Error('expected a JSON object')
+          const { connectionId, database, table: name } = body as Record<string, unknown>
+          if (typeof connectionId !== 'string' || connectionId.length === 0) throw new Error('connectionId is required')
+          if (database !== null && typeof database !== 'string') throw new Error('database must be a string or null')
+          const table = typeof name === 'string' ? parseReference(name) : null
+          if (table === null) throw new Error('one valid table identifier is required')
+          command = { connectionId, database, table }
+        } catch (error) {
+          writeFailure(res, 400, { code: 'gateway-error', detail: error instanceof Error ? error.message : '' })
+          return
+        }
+        const [columns, ddl] = await Promise.all([
+          readPart(() => deps.tableDetails.describeTable(command, signal)),
+          readPart(() => deps.tableDetails.readTableDdl(command, signal)),
+        ])
+        const payload: TableDetailsPayload = { ok: true, columns, ddl }
         writeJson(res, 200, payload)
       })
     } }),
@@ -305,4 +335,10 @@ function writeJson(res: ServerResponse, status: number, value: unknown, headOnly
     'x-content-type-options': 'nosniff',
   })
   res.end(headOnly ? undefined : body)
+}
+
+/** Keep a successful metadata part visible if the other read fails. */
+async function readPart<T>(read: () => Promise<T>): Promise<TableDetailsPart<T>> {
+  try { return { ok: true, value: await read() } }
+  catch (error) { return { ok: false, detail: error instanceof Error ? error.message : '' } }
 }

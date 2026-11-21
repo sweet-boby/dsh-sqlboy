@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { GatewayError } from '../lib/application/ports.js'
-import { DbxSqlGateway, parseColumns } from '../lib/infrastructure/dbx/dbx-sql-gateway.js'
+import { DbxSqlGateway, parseColumns, parseTableDdl } from '../lib/infrastructure/dbx/dbx-sql-gateway.js'
 
 const RESULT_TEXT = [
   '| id | tag |',
@@ -196,4 +196,28 @@ test('listing without a connection id never calls the database', async () => {
   const gateway = new DbxSqlGateway({ invoker, serverName: 'dbx' })
   assert.deepEqual(await gateway.listDatabases('', signal()), [])
   assert.equal(invoker.calls.length, 0)
+})
+
+const CREATE_RESULT = [
+  '| Table | Create Table |', '|---|---|',
+  "| events | CREATE TABLE `events` (", "  `tag` varchar(40) DEFAULT 'a|b'", ') ENGINE=InnoDB |', '(1 rows, 12ms)',
+].join('\n')
+
+test('table DDL preserves newlines and literal pipes and labels a capped response', () => {
+  assert.deepEqual(parseTableDdl(CREATE_RESULT), { text: "CREATE TABLE `events` (\n  `tag` varchar(40) DEFAULT 'a|b'\n) ENGINE=InnoDB", truncated: false })
+  assert.equal(parseTableDdl(CREATE_RESULT.replace('ENGINE=InnoDB', 'ENGINE [chars 0..4000; next cell_char_offset=4000]')).truncated, true)
+  assert.equal(parseTableDdl(RESULT_TEXT), null)
+})
+
+test('table DDL uses a fixed read-only command on the original connection and qualified database', async () => {
+  const invoker = fakeInvoker(request => ({ ok: true, text: request.name.endsWith('list_connections')
+    ? '| id | name | type |\n|---|---|---|\n| c1 | Test | mysql |\n| c2 | Other | postgres |' : CREATE_RESULT }))
+  const gateway = new DbxSqlGateway({ invoker, serverName: 'dbx' })
+  const table = { table: 'events', schema: 'analytics', qualified: 'analytics.events' }
+  await gateway.readTableDdl({ connectionId: 'c1', database: 'default', table }, signal())
+  assert.deepEqual(invoker.calls[1].arguments, {
+    connection_id: 'c1', database: 'analytics', sql: 'SHOW CREATE TABLE `events`', max_rows: 1, cell_char_limit: 4000,
+  })
+  assert.equal(await gateway.readTableDdl({ connectionId: 'c2', database: null, table }, signal()), null)
+  assert.equal(invoker.calls.length, 3)
 })

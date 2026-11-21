@@ -120,3 +120,19 @@ export interface ExecuteRequestBody {
   /** Row ceiling chosen by the card, or null for the runner default. */
   readonly maxRows: number | null
 }
+
+/** Read-only metadata for one table selected from a query result. */
+export const TABLE_DETAILS_PATH = '/dsh-sqlboy/table-details'
+
+export interface TableDetailsRequest {
+  readonly connectionId: string
+  readonly database: string | null
+  readonly table: string
+}
+
+export type TableDetailsPart<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly detail: string }
+
+export type TableDetailsPayload = { readonly ok: true;
+  readonly columns: TableDetailsPart<readonly ColumnMeta[]>;
+  readonly ddl: TableDetailsPart<{ readonly text: string; readonly truncated: boolean } | null>;
+} | { readonly ok: false; readonly failure: SqlFailure }

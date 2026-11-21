@@ -7,11 +7,11 @@
  */
 
 import {
-  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, SCHEMA_PATH, TOKEN_HEADER,
+  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, SCHEMA_PATH, TABLE_DETAILS_PATH, TOKEN_HEADER,
 } from '../wire.js'
 import type {
   ColumnsPayload, ColumnsRequestBody, ConnectionsPayload, DatabasesPayload, ExecutePayload,
-  ExecuteRequestBody, RunnerConfig, SchemaPayload, SchemaRequestBody,
+  ExecuteRequestBody, RunnerConfig, SchemaPayload, SchemaRequestBody, TableDetailsPayload, TableDetailsRequest,
 } from '../wire.js'
 
 /** Cached bootstrap facts for this page; a reload re-reads the token. */
@@ -125,4 +125,18 @@ export async function executeSql(body: ExecuteRequestBody, signal: AbortSignal):
     signal,
   })
   return await response.json() as ExecutePayload
+}
+
+export type TableDetailsResponse = TableDetailsPayload | { readonly ok: false; readonly reason: 'host-route-unavailable' }
+
+/** Read one table's metadata without replacing the current query result. */
+export async function readTableDetails(body: TableDetailsRequest, signal: AbortSignal): Promise<TableDetailsResponse> {
+  const headers = { ...await authorizedHeaders(), 'content-type': 'application/json' }
+  const response = await fetch(TABLE_DETAILS_PATH, {
+    method: 'POST', credentials: 'same-origin', headers, signal,
+    body: JSON.stringify(body),
+  })
+  if (response.status === 404 || response.status === 405) return { ok: false, reason: 'host-route-unavailable' }
+  if (!response.ok) return { ok: false, failure: { code: 'gateway-error', detail: 'HTTP ' + String(response.status) } }
+  return await response.json() as TableDetailsPayload
 }

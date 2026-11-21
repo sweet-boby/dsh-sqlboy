@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import { test } from 'node:test'
 import { registerRoutes } from '../lib/infrastructure/http/routes.js'
 import {
-  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, SCHEMA_PATH, TOKEN_HEADER,
+  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, SCHEMA_PATH, TABLE_DETAILS_PATH, TOKEN_HEADER,
 } from '../lib/wire.js'
 
 const CONFIG = {
@@ -64,7 +64,7 @@ async function boot(overrides = {}) {
       return { tables: [{ name: 't1', kind: 'BASE TABLE', comment: '表一' }], columns: [], failures: [] }
     },
   }
-  const dispose = registerRoutes({ server, executeSql, listTargets, describeColumns, describeSchema, config: CONFIG })
+  const dispose = registerRoutes({ server, executeSql, listTargets, describeColumns, describeSchema, tableDetails: overrides.tableDetails, config: CONFIG })
   const http = createServer((req, res) => {
     const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
     const handler = handlers.get(path)
@@ -371,4 +371,24 @@ test('the schema route rejects a missing token and a malformed table list', asyn
   } finally {
     await app.close()
   }
+})
+
+test('table details require authorization and a single safe identifier, and preserve partial results', async () => {
+  const seen = []
+  const app = await boot({ tableDetails: {
+    async describeTable(command) { seen.push(command); return [{ name: 'id' }] },
+    async readTableDdl() { throw new Error('not allowed by DBX') },
+  } })
+  try {
+    const url = app.url + TABLE_DETAILS_PATH
+    const body = { connectionId: 'run-target', database: 'run-db', table: 'other.events' }
+    assert.equal((await post(url, body)).status, 403)
+    assert.equal((await post(url, body, { [TOKEN_HEADER]: 'tok', origin: 'https://other.example' })).status, 403)
+    assert.equal((await post(url, { ...body, table: 'events; SELECT 1' }, { [TOKEN_HEADER]: 'tok' })).status, 400)
+    assert.equal(seen.length, 0)
+    const response = await post(url, body, { [TOKEN_HEADER]: 'tok' })
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { ok: true, columns: { ok: true, value: [{ name: 'id' }] }, ddl: { ok: false, detail: 'not allowed by DBX' } })
+    assert.deepEqual(seen, [{ connectionId: 'run-target', database: 'run-db', table: { schema: 'other', table: 'events', qualified: 'other.events' } }])
+  } finally { await app.close() }
 })

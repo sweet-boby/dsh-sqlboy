@@ -65,6 +65,15 @@ test('an in-flight result announces progress without actions for the previous re
   assert.doesNotMatch(html, /<button|<select/)
 })
 
+test('table inspection is offered only on a successful result with recognized tables', () => {
+  const tableTarget = { connectionId: 'local', database: 'analytics', tables: ['events', 'report.users'] }
+  const html = render('ok', { tableTarget })
+  assert.match(html, /<button[^>]*aria-haspopup="dialog"[^>]*>Structure \/ DDL<\/button>/)
+  assert.match(html, /<option value="report.users">report.users<\/option>/)
+  assert.doesNotMatch(render('busy', { tableTarget }), /Structure \/ DDL/)
+  assert.doesNotMatch(render('ok', { tableTarget: { ...tableTarget, tables: [] } }), /Structure \/ DDL/)
+})
+
 test('the selected result view and copy failures are exposed alongside result actions', () => {
   const html = render('ok', { view: 'json', summary: 'took 34 ms', copyState: 'failed' })
   assert.match(html, /8 rows/)

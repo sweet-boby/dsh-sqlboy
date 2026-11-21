@@ -401,7 +401,9 @@ export class SqlCard {
       if (controller.signal.aborted) {
         this.panel.showCancelled()
       } else if (payload.ok) {
-        this.panel.show(payload.result)
+        this.panel.show(payload.result, {
+          connectionId, database, tables: extractTableRefs(sql).map(table => table.qualified),
+        })
         // A Host half from before this feature omits the key entirely; that is a
         // stale process, not a deployment choice, and the reader should be told
         // instead of wondering why every header lost its type.
