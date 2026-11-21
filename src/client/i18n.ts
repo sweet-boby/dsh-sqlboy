@@ -22,9 +22,18 @@ export type CopyKey =
   | 'resetView' | 'filterSummary' | 'hiddenSummary' | 'resizeHint' | 'emptyComment'
   | 'copyColumnComment' | 'catalogFailed' | 'catalogStale'
   | 'edit' | 'showOriginal' | 'editing' | 'modified' | 'revert' | 'editHint' | 'originalHint'
+  | 'searchDatabases' | 'noMatchingDatabases'
+  | 'loadingTargets' | 'loadingDatabases' | 'resultView' | 'copyFormat' | 'copyFailed' | 'noRows' | 'cancelledHint'
   | 'revertHint' | 'editorLabel' | 'editorHint' | 'completionNeedsDatabase'
 
 const ZH: Record<CopyKey, string> = {
+  loadingTargets: '正在加载连接…',
+  loadingDatabases: '正在加载数据库…',
+  resultView: '查询结果',
+  copyFormat: '复制格式',
+  copyFailed: '无法写入剪贴板',
+  noRows: '没有匹配的记录',
+  cancelledHint: '已停止等待结果；数据库端可能仍在执行。',
   run: '运行',
   runSelection: '运行选中',
   running: '执行中…',
@@ -32,6 +41,8 @@ const ZH: Record<CopyKey, string> = {
   connection: '连接',
   database: '数据库',
   defaultDatabase: '连接默认库',
+  searchDatabases: '搜索数据库',
+  noMatchingDatabases: '没有匹配的数据库',
   noConnections: '没有可用连接',
   readOnly: '只读',
   writable: '可写',
@@ -64,8 +75,8 @@ const ZH: Record<CopyKey, string> = {
   gatewayError: '数据库返回错误',
   unauthorized: '请求被拒绝，刷新页面后重试',
   statementLimit: '本块 {count} 条语句，上限 {limit} 条：用鼠标选中一条再运行',
-  needsDatabase: '这个连接没有默认库：先在上面的下拉里选一个库',
-  unknownTable: '表不在当前库里：确认上面的库选择，或用 库名.表名 全限定',
+  needsDatabase: '这个连接没有默认库：先在运行栏选一个库',
+  unknownTable: '表不在当前库里：确认运行栏选中的库，或用 库名.表名 全限定',
   raggedRows: '有行的列数和表头不一致（单元格里含 | 或换行），已按原样展开',
   truncatedCells: '{count} 个单元格超过 transport 上限被截断',
   selection: '选中',
@@ -107,11 +118,18 @@ const ZH: Record<CopyKey, string> = {
   originalHint: '切回 AI 的原文；草稿会保留，再点编辑继续改',
   revertHint: '丢掉修改，恢复成 AI 给的 SQL',
   editorLabel: 'SQL 编辑器',
-  completionNeedsDatabase: '此连接没有默认库。请在下方选择数据库，或写成「库名.表名」来补全字段。',
+  completionNeedsDatabase: '此连接没有默认库。请在运行栏选择数据库，或写成「库名.表名」来补全字段。',
   editorHint: '⌘/Ctrl+Enter 运行 · Alt+/ 补全 · Esc 回原文',
 }
 
 const EN: Record<CopyKey, string> = {
+  loadingTargets: 'Loading connections…',
+  loadingDatabases: 'Loading databases…',
+  resultView: 'Query result',
+  copyFormat: 'Copy format',
+  copyFailed: 'Could not write to clipboard',
+  noRows: 'No matching rows',
+  cancelledHint: 'Stopped waiting for results; the database may still be running the query.',
   run: 'Run',
   runSelection: 'Run selection',
   running: 'Running…',
@@ -119,6 +137,8 @@ const EN: Record<CopyKey, string> = {
   connection: 'Connection',
   database: 'Database',
   defaultDatabase: 'Connection default',
+  searchDatabases: 'Search databases',
+  noMatchingDatabases: 'No matching databases',
   noConnections: 'No connections',
   readOnly: 'read-only',
   writable: 'writable',
@@ -151,7 +171,7 @@ const EN: Record<CopyKey, string> = {
   gatewayError: 'The database reported an error',
   unauthorized: 'Request rejected — reload the page and retry',
   statementLimit: '{count} statements here, limit {limit} — select one with the mouse',
-  needsDatabase: 'This connection has no default database — pick one above',
+  needsDatabase: 'This connection has no default database — pick one in the run toolbar',
   unknownTable: 'That table is not in the selected database — check the picker or qualify it',
   raggedRows: 'Some rows do not match the header width (a cell held | or a newline); shown as-is',
   truncatedCells: '{count} cells were cut at the transport limit',
@@ -194,7 +214,7 @@ const EN: Record<CopyKey, string> = {
   originalHint: 'Back to the original; the draft is kept for the next edit',
   revertHint: 'Discard the edits and restore the SQL from the reply',
   editorLabel: 'SQL editor',
-  completionNeedsDatabase: 'No default database. Select one below or use database.table to complete column names.',
+  completionNeedsDatabase: 'No default database. Use the run toolbar to select one, or use database.table to complete column names.',
   editorHint: '⌘/Ctrl+Enter run · Alt+/ complete · Esc original',
 }
 

@@ -46,8 +46,6 @@ export interface EditorCallbacks {
   readonly onInput: () => void
   /** The reader asked to go back to the original block. */
   readonly onExit: () => void
-  /** The reader asked to discard the draft. */
-  readonly onRevert: () => void
   /** The reader pressed the run shortcut inside the editor. */
   readonly onRun: () => void
 }
@@ -159,71 +157,27 @@ const THEME = EditorView.theme({
 
 /** A single editable surface, owned by one card. */
 export class SqlEditor {
-  /** Element the card places above its action bar. */
-  readonly element: HTMLElement
-  private readonly surface: HTMLElement
-  private readonly lang: HTMLElement
-  private readonly badge: HTMLElement
   private readonly view: EditorView
-  private readonly catalogHint: HTMLElement
   private targetRevision = 0
   private seeding = false
 
   /**
-   * @param dictionary - copy for the header and the tooltips.
+   * @param host - the React-owned mount point.
+   * @param dictionary - the accessible editor label.
    * @param callbacks - card reactions to typing and to the header actions.
    * @param schema - catalog the completion list reads.
    */
   constructor(
-    private readonly dictionary: Dictionary,
+    host: HTMLElement,
+    dictionary: Dictionary,
     private readonly callbacks: EditorCallbacks,
     private readonly schema: EditorCatalog,
   ) {
-    this.element = document.createElement('div')
-    this.element.className = 'dsb-editwrap'
-    this.surface = document.createElement('div')
-    this.surface.className = 'dsb-editor'
-    this.surface.hidden = true
-
-    const head = document.createElement('div')
-    head.className = 'dsb-editor-head'
-    this.lang = document.createElement('span')
-    this.lang.className = 'dsb-editor-lang'
-    this.badge = document.createElement('span')
-    this.badge.className = 'dsb-editor-badge'
-    this.badge.textContent = dictionary.editing
-    const spacer = document.createElement('span')
-    spacer.className = 'dsb-spacer'
-    const hint = document.createElement('span')
-    hint.className = 'dsb-metatext'
-    hint.textContent = dictionary.editorHint
-    const revert = document.createElement('button')
-    revert.type = 'button'
-    revert.className = 'dsb-action'
-    revert.textContent = dictionary.revert
-    revert.title = dictionary.revertHint
-    revert.addEventListener('click', () => { this.callbacks.onRevert() })
-    head.append(this.lang, this.badge, spacer, hint, revert)
-
-    const host = document.createElement('div')
-    host.className = 'dsb-editor-cm'
     this.view = new EditorView({
       parent: host,
       state: EditorState.create({ doc: '', extensions: this.extensions() }),
     })
     this.view.contentDOM.setAttribute('aria-label', dictionary.editorLabel)
-
-    this.catalogHint = document.createElement('div')
-    this.catalogHint.className = 'dsb-editor-catalog-hint'
-    this.catalogHint.setAttribute('role', 'status')
-    this.catalogHint.hidden = true
-    this.surface.append(head, host, this.catalogHint)
-    this.element.append(this.surface)
-  }
-
-  /** Whether the editor is on screen. */
-  get isOpen(): boolean {
-    return !this.surface.hidden
   }
 
   /** The text being edited. */
@@ -239,7 +193,7 @@ export class SqlEditor {
   set text(text: string) {
     if (text === this.text) return
     this.seeding = true
-    this.view.setState(EditorState.create({ doc: text, extensions: this.extensions() }))
+    this.view.setState(EditorState.create({ doc: text, selection: { anchor: text.length }, extensions: this.extensions() }))
     this.seeding = false
   }
 
@@ -252,48 +206,16 @@ export class SqlEditor {
     return sliceSelection(this.text, range.from, range.to)
   }
 
-  /**
-   * Show the editor and put the caret at the end of the source.
-   * @param label - fence label to print in the header, when the block had one.
-   */
-  open(label: string | null): void {
-    this.lang.textContent = label ?? 'sql'
-    this.surface.hidden = false
-    const end = this.view.state.doc.length
-    this.view.dispatch({ selection: { anchor: end } })
+  /** Focus the visible editor and measure its new layout. */
+  focus(): void {
     this.view.requestMeasure()
     this.view.focus()
-  }
-
-  /** Hide the editor; the draft stays in the document. */
-  close(): void {
-    this.surface.hidden = true
-    this.targetChanged()
   }
 
   /** Drop candidates from the previous catalog target. */
   targetChanged(): void {
     this.targetRevision += 1
     closeCompletion(this.view)
-    this.updateCatalogHint()
-  }
-
-  /** Show why unqualified column completion needs a database. */
-  private updateCatalogHint(): void {
-    const target = this.schema.target()
-    const visible = this.isOpen && this.schema.catalog.enabled && target.connectionId !== '' && target.database === null
-    this.catalogHint.hidden = !visible
-    if (visible) this.catalogHint.textContent = this.dictionary.completionNeedsDatabase
-  }
-
-  /**
-   * Reflect whether the draft differs from the block.
-   * @param modified - true when running the draft would send other SQL.
-   */
-  setModified(modified: boolean): void {
-    this.badge.textContent = modified ? this.dictionary.modified : this.dictionary.editing
-    if (modified) this.badge.dataset.modified = 'true'
-    else delete this.badge.dataset.modified
   }
 
   /** Release the CodeMirror view. */

@@ -1,9 +1,9 @@
 /**
  * Browser half: watches the conversation for SQL code cards and attaches a
- * runner under each one.
+ * runner below each one.
  *
  * The Host owns the code block and keeps rendering it; this half only adds a
- * sibling element after it, and re-attaches if a re-render replaces that
+ * sibling after it, and re-attaches if a re-render replaces that
  * block. Nothing writes back into the message.
  *
  * @module dsh-sqlboy/client
@@ -94,7 +94,7 @@ export function apply(ctx: ClientContext): void {
 }
 
 /**
- * Attach a runner under every SQL code card, and keep doing so.
+ * Attach a runner below every SQL code card, and keep doing so.
  * @param language - BCP 47 locale id the copy follows.
  * @returns the cleanup for this mount.
  */
@@ -144,7 +144,10 @@ function mountRunner(language: string): () => void {
     const fence = readFence(card)
     const existing = cards.get(card)
     if (existing !== undefined) {
-      if (fence !== null) existing.update(fence)
+      if (fence !== null) {
+        existing.attach()
+        existing.update(fence)
+      }
       return
     }
     if (fence === null) return
@@ -165,12 +168,12 @@ function mountRunner(language: string): () => void {
       disabled = true
       return
     }
+    if (disabled || cards.has(card) || !card.isConnected) return
     const fence = readFence(card)
-    if (fence === null || !card.isConnected) return
+    if (fence === null) return
     catalog ??= new SchemaCatalog(config.completion === true)
     const instance = new SqlCard(fence, { copy, config, connections, catalog })
     cards.set(card, instance)
-    fence.card.insertAdjacentElement('afterend', instance.root)
   }
 
   /** Drop runners whose code block was replaced by the Host. */
@@ -202,11 +205,18 @@ function mountRunner(language: string): () => void {
     return element.closest<HTMLElement>(CARD_SELECTOR)
   }
 
+  let frame: number | null = null
   const observer = new MutationObserver(records => {
     for (const record of records) {
       const owner = ownerCard(record.target)
       if (owner !== null) pending.add(owner)
       if (record.type !== 'childList') continue
+      for (const removed of record.removedNodes) {
+        if (!(removed instanceof Element) || !removed.matches('.dsb-card-body')) continue
+        for (const [fence, instance] of cards) {
+          if (fence.isConnected && instance.ownsMount(removed)) pending.add(fence)
+        }
+      }
       for (const node of Array.from(record.addedNodes)) {
         if (!(node instanceof Element)) continue
         const direct = node.closest<HTMLElement>(CARD_SELECTOR)
@@ -214,7 +224,12 @@ function mountRunner(language: string): () => void {
         for (const inner of Array.from(node.querySelectorAll<HTMLElement>(CARD_SELECTOR))) pending.add(inner)
       }
     }
-    if (pending.size > 0) window.requestAnimationFrame(flush)
+    if (pending.size > 0 || records.some(record => record.removedNodes.length > 0)) {
+      if (frame === null) frame = window.requestAnimationFrame(() => {
+        frame = null
+        flush()
+      })
+    }
   })
   observer.observe(document.body, { childList: true, subtree: true, characterData: true })
 
@@ -236,7 +251,9 @@ function mountRunner(language: string): () => void {
   flush()
 
   return () => {
+    disabled = true
     observer.disconnect()
+    if (frame !== null) window.cancelAnimationFrame(frame)
     document.removeEventListener('selectionchange', onSelectionChange)
     for (const timer of timers.values()) window.clearTimeout(timer)
     timers.clear()

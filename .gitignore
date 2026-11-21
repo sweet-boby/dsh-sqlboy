@@ -3,4 +3,5 @@ lib/
 *.log
 # The app stylesheet is fetched from a running GUI for harness fidelity.
 harness/app.css
+harness/react-platform.js
 .DS_Store

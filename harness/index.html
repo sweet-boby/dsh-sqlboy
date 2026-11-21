@@ -254,10 +254,15 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
   }
 </script>
 <script src="../lib/client.js"></script>
+<script src="./react-platform.js"></script>
 <script>
+  const platform = window.SqlboyHarnessReact
   const registration = window.__REG__
   if (!registration) throw new Error('client bundle did not register')
-  const exports = registration.factory(() => { throw new Error('no requires expected') })
+  const exports = registration.factory(specifier => {
+    if (!(specifier in platform.modules)) throw new Error('Unknown module: ' + specifier)
+    return platform.modules[specifier]
+  })
   // Exercise the real path: the Host reaches the copy through the client locale
   // service, so the harness provides that service instead of a static lang tag.
   const localeRuntime = {
@@ -271,10 +276,9 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
   async function drive() {
     // Settle past the 350ms fence timer before touching anything.
     await wait(600)
-    const card = id => document.querySelector('#' + id + ' + .dsb-root')
-    card('card-ok').querySelector('.dsb-run').click()
-    card('card-long').querySelector('.dsb-run').click()
-    card('card-fail').querySelector('.dsb-run').click()
+    const card = id => document.querySelector('#' + id + ' + .dsb-card-body')
+    const toolbar = id => card(id).querySelector('.dsb-bar')
+    for (const id of ['card-ok', 'card-long', 'card-fail']) toolbar(id).querySelector('.dsb-run').click()
     await wait(400)
     // Open one column menu, as a reader would by clicking the header.
     const header = card('card-ok').querySelector('.dsb-th[data-column="2"] .dsb-th-main')
@@ -282,16 +286,10 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
     // A single click only selects a cell; there is no panel for it.
     const accountCell = card('card-long').querySelector('.dsb-grid-row .dsb-cell[data-column="1"]')
     if (accountCell) accountCell.click()
-    // Edit mode: open the editor, then change the SQL as a reader would.
-    const editRoot = document.querySelector('#card-edit + .dsb-root')
-    editRoot.querySelector('.dsb-edit').click()
+    // Edit mode: run the seeded draft.
+    toolbar('card-edit').querySelector('.dsb-edit').click()
     await wait(120)
-    const textarea = editRoot.querySelector('textarea')
-    textarea.value = 'SELECT status, COUNT(*) AS n\nFROM order_queue\nWHERE created_at >= CURDATE()\n  AND expired_at IS NULL\nGROUP BY status\nORDER BY n DESC\nLIMIT 20;'
-    textarea.dispatchEvent(new Event('input'))
-    await wait(120)
-    // Run the edited SQL, so the screenshot shows the draft's own result.
-    editRoot.querySelector('.dsb-run').click()
+    toolbar('card-edit').querySelector('.dsb-run').click()
     await wait(300)
     // Last, because any click collapses it: select the second statement of the
     // multi-statement block with the mouse.

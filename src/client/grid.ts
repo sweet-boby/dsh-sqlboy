@@ -17,6 +17,10 @@
  * @module dsh-sqlboy/client/grid
  */
 
+import { createElement } from 'react'
+import { createRoot } from 'react-dom/client'
+import type { Root } from 'react-dom/client'
+import { ResultToolbar } from './result-view.js'
 import { fitColumnWidth, isNumericType, looksNumeric } from '../domain/column-fit.js'
 import type { ColumnMeta } from '../domain/column-meta.js'
 import type { ResultCell, ResultSet } from '../domain/result-set.js'
@@ -67,14 +71,12 @@ export class ResultPanel {
   /** Root element the card appends. */
   readonly element: HTMLElement
   private readonly body: HTMLElement
-  private readonly headline: HTMLElement
-  private readonly meta: HTMLElement
-  private readonly tabs: HTMLElement
-  private readonly copyButton: HTMLButtonElement
-  private readonly copySelect: HTMLSelectElement
+  private readonly head: Root
   private readonly notice: HTMLElement
-  private readonly infoButton: HTMLButtonElement
-  private readonly resetButton: HTMLButtonElement
+  private state: 'idle' | 'busy' | 'ok' | 'error' | 'cancelled' = 'idle'
+  private copyState: 'idle' | 'copied' | 'failed' = 'idle'
+  private copyTimer: number | null = null
+  private copyRevision = 0
   private readonly view = new GridView()
   private readonly popover = new Popover()
   private readonly widths = new Map<number, number>()
@@ -85,90 +87,20 @@ export class ResultPanel {
   private infoLines = true
   private selected: HTMLElement | null = null
 
-  /**
-   * @param copy - active dictionary.
-   * @param onCopyState - reports the transient copied state back to the bar.
-   */
-  constructor(private readonly copy: GridCopy, private readonly onCopyState: (copied: boolean) => void) {
-    const d = copy.dictionary
+  /** @param copy - active dictionary. */
+  constructor(private readonly copy: GridCopy) {
     this.element = document.createElement('div')
     this.element.className = 'dsb-result'
     this.element.hidden = true
-
-    const head = document.createElement('div')
-    head.className = 'dsb-head'
-    this.headline = document.createElement('strong')
-    this.meta = document.createElement('span')
-    this.meta.className = 'dsb-metatext'
-    this.tabs = document.createElement('div')
-    this.tabs.className = 'dsb-tabs'
-    this.tabs.setAttribute('role', 'group')
-    for (const [view, key] of [['table', 'table'], ['json', 'json'], ['text', 'raw']] as const) {
-      const button = document.createElement('button')
-      button.type = 'button'
-      button.textContent = d[key]
-      button.dataset.view = view
-      button.setAttribute('aria-pressed', String(view === 'table'))
-      button.addEventListener('click', () => {
-        this.setView(view)
-      })
-      this.tabs.append(button)
-    }
-    const spacer = document.createElement('span')
-    spacer.className = 'dsb-spacer'
-
-    this.infoButton = document.createElement('button')
-    this.infoButton.type = 'button'
-    this.infoButton.className = 'dsb-action'
-    this.infoButton.textContent = d.columnInfo
-    this.infoButton.title = d.columnType + ' + ' + d.columnComment
-    this.infoButton.setAttribute('aria-pressed', 'true')
-    this.infoButton.hidden = true
-    this.infoButton.addEventListener('click', () => {
-      this.infoLines = !this.infoLines
-      this.infoButton.setAttribute('aria-pressed', String(this.infoLines))
-      this.widths.clear()
-      this.renderBody()
-    })
-
-    this.resetButton = document.createElement('button')
-    this.resetButton.type = 'button'
-    this.resetButton.className = 'dsb-action'
-    this.resetButton.textContent = d.resetView
-    this.resetButton.hidden = true
-    this.resetButton.addEventListener('click', () => {
-      this.view.reset()
-      this.widths.clear()
-      this.renderBody()
-    })
-
-    this.copySelect = document.createElement('select')
-    this.copySelect.className = 'dsb-select'
-    this.copySelect.setAttribute('aria-label', d.copy)
-    for (const [format, key] of [
-      ['tsv', 'copyTsv'], ['json', 'copyJson'], ['markdown', 'copyMarkdown'], ['values', 'copyInsert'],
-    ] as const) {
-      const option = document.createElement('option')
-      option.value = format
-      option.textContent = d[key]
-      this.copySelect.append(option)
-    }
-    this.copyButton = document.createElement('button')
-    this.copyButton.type = 'button'
-    this.copyButton.className = 'dsb-action'
-    this.copyButton.textContent = d.copy
-    this.copyButton.addEventListener('click', () => {
-      void this.copyCurrent()
-    })
-    head.append(this.headline, this.meta, spacer, this.infoButton, this.resetButton, this.tabs, this.copySelect, this.copyButton)
-
+    const controls = document.createElement('div')
+    this.head = createRoot(controls)
     this.body = document.createElement('div')
     this.body.className = 'dsb-scroll'
     this.notice = document.createElement('div')
     this.notice.className = 'dsb-notice'
     this.notice.hidden = true
 
-    this.element.append(head, this.body, this.notice)
+    this.element.append(controls, this.body, this.notice)
   }
 
   /** Show a successful result. */
@@ -177,16 +109,7 @@ export class ResultPanel {
     this.view.reset()
     this.widths.clear()
     this.selected = null
-    this.element.hidden = false
-    this.element.dataset.state = 'ok'
-    const d = this.copy.dictionary
-    this.headline.textContent = result.columns.length === 0
-      ? d.emptyResult
-      : String(result.rowCount) + ' ' + d.rows
-    const parts: string[] = []
-    if (result.affectedRows !== null) parts.push(String(result.affectedRows) + ' ' + d.affected)
-    parts.push(d.elapsed + ' ' + String(result.elapsedMs) + ' ms')
-    this.meta.textContent = parts.join(' · ')
+    this.setState('ok')
     this.renderBody()
   }
 
@@ -203,9 +126,9 @@ export class ResultPanel {
     this.catalogNotice = columns.length === 0 && failures.length > 0
       ? fill(this.copy.dictionary.catalogFailed, { reason: failures[0] ?? '' })
       : ''
-    this.infoButton.hidden = columns.length === 0
     this.widths.clear()
     if (this.viewName === 'table') this.renderBody()
+    else this.renderNoticesIfReady()
   }
 
   /**
@@ -216,7 +139,6 @@ export class ResultPanel {
   setColumnMetaFailure(detail: string): void {
     this.catalog = []
     this.catalogNotice = fill(this.copy.dictionary.catalogFailed, { reason: detail })
-    this.infoButton.hidden = true
     this.renderBody()
   }
 
@@ -224,7 +146,6 @@ export class ResultPanel {
   setColumnMetaStale(): void {
     this.catalog = []
     this.catalogNotice = this.copy.dictionary.catalogStale
-    this.infoButton.hidden = true
     this.renderBody()
   }
 
@@ -232,7 +153,6 @@ export class ResultPanel {
   clearColumnMeta(): void {
     this.catalog = []
     this.catalogNotice = ''
-    this.infoButton.hidden = true
   }
 
   /**
@@ -242,15 +162,23 @@ export class ResultPanel {
    * @param hint - localized next step for a fixable error, or an empty string.
    */
   showFailure(headline: string, detail: string, hint = ''): void {
+    this.showOutcome('error', headline, detail, hint)
+  }
+
+  /** Report that the browser stopped waiting for results. */
+  showCancelled(): void {
+    const d = this.copy.dictionary
+    this.showOutcome('cancelled', d.cancelled, d.cancelledHint, '')
+  }
+
+  private showOutcome(state: 'error' | 'cancelled', headline: string, detail: string, hint: string): void {
     this.result = null
     this.clearColumnMeta()
-    this.element.hidden = false
-    this.element.dataset.state = 'error'
-    this.headline.textContent = this.copy.dictionary.error
-    this.meta.textContent = ''
+    this.setState(state)
+    this.popover.close()
     this.body.replaceChildren()
     this.notice.hidden = false
-    this.notice.dataset.tone = 'error'
+    this.notice.dataset.tone = state === 'error' ? 'error' : 'info'
     const strong = document.createElement('strong')
     strong.textContent = detail.length === 0 ? headline : headline + ': '
     if (detail.length === 0) {
@@ -266,26 +194,75 @@ export class ResultPanel {
     this.notice.replaceChildren(strong, text, plain(hint))
   }
 
-  /** Show an in-flight run: keeps the previous body, swaps the headline. */
+  /** Replace stale data and actions while this run is in flight. */
   showBusy(): void {
-    this.element.hidden = false
-    this.headline.textContent = this.copy.dictionary.running
-    this.meta.textContent = ''
-    this.notice.hidden = true
-    this.element.dataset.state = 'busy'
-  }
-
-  /** Hide everything. */
-  reset(): void {
     this.result = null
-    this.element.hidden = true
-    this.element.dataset.state = 'idle'
+    this.clearColumnMeta()
+    this.popover.close()
+    this.body.replaceChildren()
+    this.body.scrollTo(0, 0)
+    this.notice.hidden = true
+    this.setState('busy')
   }
 
   /** Remove the open popover and detach the element. */
   dispose(): void {
+    this.clearCopy()
     this.popover.dispose()
+    this.head.unmount()
     this.element.remove()
+  }
+
+  private clearCopy(): void {
+    this.copyRevision += 1
+    if (this.copyTimer !== null) window.clearTimeout(this.copyTimer)
+    this.copyTimer = null
+    this.copyState = 'idle'
+  }
+
+  private setState(state: typeof this.state): void {
+    this.clearCopy()
+    this.state = state
+    this.element.hidden = state === 'idle'
+    this.element.dataset.state = state
+    this.renderHead()
+  }
+
+  private renderNoticesIfReady(): void {
+    if (this.result !== null) this.renderNotices(this.result)
+    this.renderHead()
+  }
+
+  private renderHead(): void {
+    const d = this.copy.dictionary
+    const result = this.result
+    const title = this.state === 'busy' ? d.running : this.state === 'error' ? d.error : this.state === 'cancelled' ? d.cancelled
+      : result === null || result.columns.length === 0 ? d.resultView : String(result.rowCount) + ' ' + d.rows
+    const summary = result === null ? '' : [
+      result.affectedRows === null ? null : String(result.affectedRows) + ' ' + d.affected,
+      d.elapsed + ' ' + String(result.elapsedMs) + ' ms',
+    ].filter(part => part !== null).join(' · ')
+    this.head.render(createElement(ResultToolbar, {
+      copy: d, state: this.state, title, summary, view: this.viewName, info: this.infoLines,
+      hasCatalog: this.catalog.length > 0, canReset: this.view.isActive, copyState: this.copyState,
+      onView: view => {
+        if (this.state !== 'ok' || this.viewName === view) return
+        this.viewName = view
+        this.renderBody()
+        this.body.scrollTo(0, 0)
+      },
+      onInfo: () => {
+        this.infoLines = !this.infoLines
+        this.widths.clear()
+        this.renderBody()
+      },
+      onReset: () => {
+        this.view.reset()
+        this.widths.clear()
+        this.renderBody()
+      },
+      onCopy: format => { void this.copyCurrent(format) },
+    }))
   }
 
   /**
@@ -321,21 +298,12 @@ export class ResultPanel {
     this.notice.replaceChildren(...notes)
   }
 
-  /** Switch view without discarding the result. */
-  private setView(view: ResultView): void {
-    this.viewName = view
-    for (const button of Array.from(this.tabs.querySelectorAll('button'))) {
-      button.setAttribute('aria-pressed', String(button.dataset.view === view))
-    }
-    this.renderBody()
-  }
-
   /** Draw the active view. */
   private renderBody(): void {
     this.popover.close()
     this.selected = null
     this.body.replaceChildren()
-    this.resetButton.hidden = !this.view.isActive
+    this.renderHead()
     const result = this.result
     if (result === null) return
     this.renderNotices(result)
@@ -355,6 +323,12 @@ export class ResultPanel {
       return
     }
     this.body.append(this.grid(result))
+    if (result.rows.length === 0) {
+      const empty = document.createElement('div')
+      empty.className = 'dsb-empty'
+      empty.textContent = this.copy.dictionary.noRows
+      this.body.append(empty)
+    }
   }
 
   /** The result as the reader currently sees it: view applied, hidden columns dropped. */
@@ -624,17 +598,23 @@ export class ResultPanel {
 
   /** Write one string to the clipboard and flash the copied state. */
   private async copyTextValue(text: string): Promise<void> {
-    await copyText(text)
-    this.onCopyState(true)
-    window.setTimeout(() => { this.onCopyState(false) }, 1400)
+    this.clearCopy()
+    const revision = this.copyRevision
+    const copied = await copyText(text)
+    if (revision !== this.copyRevision) return
+    this.copyState = copied ? 'copied' : 'failed'
+    this.renderHead()
+    this.copyTimer = window.setTimeout(() => {
+      this.clearCopy()
+      this.renderHead()
+    }, 1800)
   }
 
   /** Copy what the reader sees in the selected format. */
-  private async copyCurrent(): Promise<void> {
+  private async copyCurrent(format: CopyFormat): Promise<void> {
     const result = this.result
     if (result === null) return
     const shown = this.projected(result)
-    const format = this.copySelect.value as CopyFormat
     const text = format === 'json'
       ? formatJson(shown)
       : format === 'markdown'
@@ -685,10 +665,10 @@ function plain(text: string): HTMLElement {
 }
 
 /** Clipboard write with a legacy fallback for non-secure contexts. */
-async function copyText(text: string): Promise<void> {
+async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text)
-    return
+    return true
   } catch {
     const area = document.createElement('textarea')
     area.value = text
@@ -696,7 +676,12 @@ async function copyText(text: string): Promise<void> {
     area.style.opacity = '0'
     document.body.append(area)
     area.select()
-    document.execCommand('copy')
-    area.remove()
+    try {
+      return document.execCommand('copy')
+    } catch {
+      return false
+    } finally {
+      area.remove()
+    }
   }
 }

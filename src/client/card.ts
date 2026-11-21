@@ -12,6 +12,11 @@
  * @module dsh-sqlboy/client/card
  */
 
+import { createElement } from 'react'
+import { flushSync } from 'react-dom'
+import { createRoot } from 'react-dom/client'
+import type { Root } from 'react-dom/client'
+import { CardView } from './card-view.js'
 import type { ConnectionTarget } from '../domain/result-set.js'
 import { isDraftModified } from '../domain/sql-draft.js'
 import { pickRunSql } from '../domain/sql-selection.js'
@@ -25,7 +30,7 @@ import type { SchemaCatalog } from './catalog.js'
 import { SqlEditor } from './editor.js'
 import { ResultPanel } from './grid.js'
 import type { GridCopy } from './grid.js'
-import { failureDetail, failureHeadline, failureHint, translate } from './i18n.js'
+import { failureDetail, failureHeadline, failureHint } from './i18n.js'
 import { createDatabasePrefs } from './prefs.js'
 import { readSelectionSql } from './selection.js'
 
@@ -58,17 +63,19 @@ function safeStorage(): Storage | undefined {
 
 /** A live card bound to one code block. */
 export class SqlCard {
-  /** Element inserted after the Host's code card. */
+  /** Plugin-owned sibling after the original code block. */
   readonly root: HTMLElement
-  private readonly bar: HTMLElement
-  private readonly runButton: HTMLButtonElement
-  private readonly editButton: HTMLButtonElement
-  private readonly editor: SqlEditor
-  private readonly connectionSelect: HTMLSelectElement
-  private readonly databaseSelect: HTMLSelectElement
-  private readonly chip: HTMLElement
-  private readonly status: HTMLElement
+  private readonly react: Root
+  private editor: SqlEditor | null = null
+  private editorHost: HTMLDivElement | null = null
+  private modeButton: HTMLButtonElement | null = null
   private readonly panel: ResultPanel
+  private open = false
+  private connection = ''
+  private database = ''
+  private databases: readonly string[] = []
+  private loadingTargets = true
+  private loadingDatabases = false
   private sql: string
   private selection: string | null = null
   /** Edited copy of the block; null until the reader first opens the editor. */
@@ -85,91 +92,84 @@ export class SqlCard {
    * @param deps - copy, configuration, and the shared connection loader.
    */
   constructor(private fence: SqlFence, private readonly deps: CardDeps) {
-    const d = deps.copy.dictionary
     this.sql = fence.sql
-
     this.root = document.createElement('div')
-    this.root.className = 'dsb-root'
+    this.root.className = 'dsb-root dsb-card-body'
     this.root.dataset.dshSqlRunner = 'card'
-
-    this.bar = document.createElement('div')
-    this.bar.className = 'dsb-bar'
-
-    this.runButton = document.createElement('button')
-    this.runButton.type = 'button'
-    this.runButton.className = 'dsb-run'
-    this.runButton.disabled = true
-    this.runButton.textContent = d.run
-    this.runButton.title = d.runHint
-    // Pressing the button must not collapse the selection it is about to run.
-    this.runButton.addEventListener('mousedown', event => { event.preventDefault() })
-    this.runButton.addEventListener('click', () => {
-      void this.run()
-    })
-
-    this.editButton = document.createElement('button')
-    this.editButton.type = 'button'
-    this.editButton.className = 'dsb-action dsb-edit'
-    this.editButton.addEventListener('click', () => { this.toggleEdit() })
-
-    this.editor = new SqlEditor(d, {
-      onInput: () => { this.onDraftInput() },
-      onExit: () => { this.toggleEdit() },
-      onRevert: () => { this.revertDraft() },
-      onRun: () => { void this.run() },
-    }, {
-      catalog: deps.catalog,
-      target: () => this.completionTarget(),
-    })
-
-    this.connectionSelect = document.createElement('select')
-    this.connectionSelect.className = 'dsb-select'
-    this.connectionSelect.setAttribute('aria-label', d.connection)
-    this.connectionSelect.addEventListener('change', () => {
-      this.databasePrefs.setConnection(this.connectionSelect.value)
-      void this.refreshDatabases()
-    })
-
-    this.databaseSelect = document.createElement('select')
-    this.databaseSelect.className = 'dsb-select'
-    this.databaseSelect.setAttribute('aria-label', d.database)
-    this.databaseSelect.disabled = true
-    this.databaseSelect.addEventListener('change', () => {
-      const connectionId = this.connectionSelect.value
-      if (connectionId.length === 0) return
-      const chosen = this.databaseSelect.value
-      this.databasePrefs.setTarget(connectionId, chosen || null)
-      this.refreshEditorTarget()
-    })
-
-    this.chip = document.createElement('span')
-    this.chip.className = 'dsb-chip'
-
-    const spacer = document.createElement('span')
-    spacer.className = 'dsb-spacer'
-
-    this.status = document.createElement('span')
-    this.status.className = 'dsb-status'
-    this.status.textContent = d.notRun
-
-    this.bar.append(this.runButton, this.editButton, this.connectionSelect, this.databaseSelect, this.chip, spacer, this.status)
-
-    this.panel = new ResultPanel(deps.copy, (copied) => {
-      this.status.textContent = copied ? d.copied : d.notRun
-    })
-
-    this.root.append(this.editor.element, this.bar, this.panel.element)
-    this.root.addEventListener('keydown', (event) => {
-      const keyboard = event as KeyboardEvent
-      // The editor's own keymap already ran this press.
-      if (keyboard.defaultPrevented) return
-      if (keyboard.key !== 'Enter' || !(keyboard.metaKey || keyboard.ctrlKey)) return
-      keyboard.preventDefault()
-      void this.run()
-    })
-    this.updateEditButton()
-    this.updateChip()
+    this.react = createRoot(this.root)
+    this.panel = new ResultPanel(deps.copy)
+    this.attach()
+    this.render()
     void this.fillConnections()
+  }
+
+  /** Restore the sibling mount if the host reordered or removed them. */
+  attach(): void {
+    const { card } = this.fence
+    if (card.nextElementSibling !== this.root) card.after(this.root)
+    card.addEventListener('keydown', this.onShortcut)
+  }
+
+  /** Match the plugin-owned mount during host reconciliation. */
+  ownsMount(node: Element): boolean {
+    return node === this.root
+  }
+
+  private readonly onShortcut = (event: KeyboardEvent): void => {
+    if (event.defaultPrevented || event.isComposing || event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return
+    event.preventDefault()
+    void this.run()
+  }
+
+  private readonly bindEditor = (node: HTMLDivElement | null): void => { this.editorHost = node }
+  private readonly bindMode = (node: HTMLButtonElement | null): void => { this.modeButton = node }
+  private readonly bindResult = (node: HTMLDivElement | null): void => { node?.append(this.panel.element) }
+
+  /** Publish the current controls without rebuilding the editor or grid. */
+  private render(): void {
+    const d = this.deps.copy.dictionary
+    const target = this.completionTarget()
+    const modified = isDraftModified(this.draft, this.sql)
+    const info = classifySql(this.effectiveSql())
+    const refused = this.deps.config.readOnly && info.kind !== 'read'
+    const statement = info.statements > 1 ? String(info.statements) + ' ' + d.statements : info.keyword || 'SQL'
+    const shortcutHint = this.selection === null && info.statements > 1 ? d.multiStatementHint : d.runHint
+    this.react.render(createElement(CardView, {
+      copy: d,
+      editorHost: this.bindEditor,
+      resultHost: this.bindResult,
+      modeButton: this.bindMode,
+      open: this.open,
+      modified,
+      catalogHint: this.open && this.deps.catalog.enabled && !this.loadingDatabases && target.connectionId !== '' && target.database === null,
+      label: this.fence.label ?? 'sql',
+      busy: this.controller !== null,
+      loadingTargets: this.loadingTargets,
+      loadingDatabases: this.loadingDatabases,
+      selected: this.selection !== null,
+      connection: this.connection,
+      database: this.database,
+      targets: this.targets,
+      databases: this.databases,
+      chip: statement + ' · ' + (this.deps.config.readOnly ? d.readOnly : d.writable),
+      chipHint: refused ? d.readOnlyBlocked : shortcutHint,
+      refused,
+      onShortcut: this.onShortcut,
+      onRun: () => { void this.run() },
+      onMode: open => { this.setMode(open) },
+      onRevert: () => { this.revertDraft() },
+      onConnection: id => {
+        this.connection = id
+        this.databasePrefs.setConnection(id)
+        void this.refreshDatabases()
+      },
+      onDatabase: name => {
+        this.database = name
+        this.databasePrefs.setTarget(this.connection, name || null)
+        this.refreshEditorTarget()
+        this.render()
+      },
+    }))
   }
 
   /**
@@ -185,11 +185,10 @@ export class SqlCard {
     this.sql = fence.sql
     if (followsReply && this.draft !== null) {
       this.draft = fence.sql
-      this.editor.text = fence.sql
+      if (this.editor !== null) this.editor.text = fence.sql
     }
     this.selection = null
-    this.updateEditButton()
-    this.updateChip()
+    this.render()
   }
 
   /**
@@ -201,8 +200,7 @@ export class SqlCard {
     const selected = this.readSelection()
     if (selected === this.selection) return
     this.selection = selected
-    this.refreshRunLabel()
-    this.updateChip()
+    this.render()
   }
 
   /** Abort the in-flight run, drop the panel, and detach from the DOM. */
@@ -213,52 +211,57 @@ export class SqlCard {
     this.catalog?.abort()
     this.catalog = null
     this.hideBlock(false)
-    this.editor.dispose()
+    this.fence.card.removeEventListener('keydown', this.onShortcut)
+    this.editor?.dispose()
+    this.react.unmount()
     this.panel.dispose()
     this.root.remove()
   }
 
   /** The source one run sends: the selection when there is one, of the draft while editing. */
   private effectiveSql(): string {
-    return pickRunSql(this.selection, this.editor.isOpen ? this.editor.text : this.sql)
+    return pickRunSql(this.selection, this.open ? this.draft ?? this.sql : this.sql)
   }
 
   /** The selection that narrows the run, read from whichever surface is showing. */
   private readSelection(): string | null {
-    return this.editor.isOpen ? this.editor.selectedText() : readSelectionSql(this.fence.code)
+    return this.open ? this.editor?.selectedText() ?? null : readSelectionSql(this.fence.code)
   }
 
-  /** Switch between the reply's block and the editor. */
-  private toggleEdit(): void {
-    if (this.editor.isOpen) {
-      this.draft = this.editor.text
-      this.editor.close()
-      this.hideBlock(false)
-    } else {
+  /** Switch the SQL source without losing the draft or undo history. */
+  private setMode(open: boolean): void {
+    if (open === this.open || this.disposed) return
+    if (open && this.editor === null) {
+      if (this.editorHost === null) return
+      this.editor = new SqlEditor(this.editorHost, this.deps.copy.dictionary, {
+        onInput: () => { this.onDraftInput() },
+        onExit: () => { this.setMode(false) },
+        onRun: () => { void this.run() },
+      }, { catalog: this.deps.catalog, target: () => this.completionTarget() })
       this.draft ??= this.sql
       this.editor.text = this.draft
-      this.hideBlock(true)
-      this.editor.open(this.fence.label)
-      this.refreshEditorTarget()
     }
-    this.selection = null
-    this.refreshRunLabel()
-    this.updateEditButton()
-    this.updateChip()
+    this.open = open
+    this.selection = open ? this.editor?.selectedText() ?? null : null
+    this.hideBlock(open)
+    if (open) this.refreshEditorTarget()
+    else this.editor?.targetChanged()
+    flushSync(() => { this.render() })
+    if (open) this.editor?.focus()
+    else this.modeButton?.focus({ preventScroll: true })
   }
 
   /** Resolve the catalog database without changing the SQL execution target. */
   private completionTarget() {
-    const connectionId = this.connectionSelect.value
-    const fallback = this.targets.find(target => target.id === connectionId)?.database
-    return { connectionId, database: this.databaseSelect.value || fallback || null }
+    const fallback = this.targets.find(target => target.id === this.connection)?.database
+    return { connectionId: this.connection, database: this.database || fallback || null }
   }
 
   /** Invalidate old candidates and prefetch the new target's metadata. */
   private refreshEditorTarget(): void {
-    if (!this.editor.isOpen) return
+    if (!this.open || this.editor === null) return
     this.editor.targetChanged()
-    if (!this.deps.config.completion) return
+    if (!this.deps.config.completion || this.loadingDatabases) return
     const target = this.completionTarget()
     if (target.database !== null) void this.deps.catalog.tables(target)
     for (const ref of extractTableRefs(this.editor.text, 8)) {
@@ -268,126 +271,64 @@ export class SqlCard {
 
   /** Throw the edits away and edit the reply's SQL again. */
   private revertDraft(): void {
-    this.draft = this.sql
+    if (this.editor === null) return
     this.editor.text = this.sql
     this.onDraftInput()
+    this.editor.focus()
   }
 
-  /** Typing, caret, or selection moved inside the editor. */
+  /** Publish changes to the draft or the executable selection. */
   private onDraftInput(): void {
-    if (this.disposed) return
-    this.draft = this.editor.text
-    this.selection = this.editor.selectedText()
-    this.refreshRunLabel()
-    this.updateEditButton()
-    this.updateChip()
+    if (this.disposed || this.editor === null) return
+    const text = this.editor.text
+    const selection = this.editor.selectedText()
+    if (this.draft === text && this.selection === selection) return
+    this.draft = text
+    this.selection = selection
+    this.render()
   }
 
-  /**
-   * Hide or reveal the Host's block. Only an attribute is set; the block's
-   * content and React ownership are untouched.
-   */
+  /** Hide the original without altering the host's code or React ownership. */
   private hideBlock(hidden: boolean): void {
     if (hidden) this.fence.card.dataset.dsbEditing = 'true'
     else delete this.fence.card.dataset.dsbEditing
   }
 
-  /** Label and modified marker of the edit toggle. */
-  private updateEditButton(): void {
-    const d = this.deps.copy.dictionary
-    const open = this.editor.isOpen
-    const modified = isDraftModified(this.draft, this.sql)
-    this.editButton.textContent = open ? d.showOriginal : d.edit
-    this.editButton.title = open ? d.originalHint : d.editHint
-    this.editButton.setAttribute('aria-pressed', String(open))
-    this.editor.setModified(modified)
-    if (modified) this.editButton.dataset.modified = 'true'
-    else delete this.editButton.dataset.modified
-  }
-
-  /** Run button text for the current selection, unless a run is in flight. */
-  private refreshRunLabel(): void {
-    if (this.controller !== null) return
-    const d = this.deps.copy.dictionary
-    this.runButton.textContent = this.selection === null ? d.run : d.runSelection
-  }
-
-  /** Show the statement shape and whether the policy will refuse it. */
-  private updateChip(): void {
-    const d = this.deps.copy.dictionary
-    const info = classifySql(this.effectiveSql())
-    const whole = classifySql(this.editor.isOpen ? this.editor.text : this.sql)
-    const parts: string[] = []
-    if (this.editor.isOpen) parts.push(isDraftModified(this.draft, this.sql) ? d.modified : d.editing)
-    if (this.selection !== null) parts.push(d.selection)
-    parts.push(info.statements > 1 ? String(info.statements) + ' ' + d.statements : info.keyword || 'SQL')
-    const refused = this.deps.config.readOnly && info.kind !== 'read'
-    parts.push(this.deps.config.readOnly ? d.readOnly : d.writable)
-    this.chip.textContent = parts.join(' · ')
-    if (refused) {
-      this.chip.dataset.tone = 'warn'
-      this.chip.title = d.readOnlyBlocked
-      return
-    }
-    delete this.chip.dataset.tone
-    // A block that holds several statements is runnable only one at a time.
-    this.chip.title = this.selection === null && whole.statements > 1 ? d.multiStatementHint : d.runHint
-  }
-
-  /** Populate the connection picker once, keeping any previous choice. */
+  /** Populate the connection picker, restoring the last valid choice. */
   private async fillConnections(): Promise<void> {
-    const d = this.deps.copy.dictionary
-    const selected = this.connectionSelect.value
     const payload = await this.deps.connections()
     if (this.disposed) return
-    if (!payload.ok) {
-      this.setPlaceholder(this.connectionSelect, d.noConnections)
-      this.runButton.disabled = true
+    this.loadingTargets = false
+    if (!payload.ok || payload.targets.length === 0) {
+      this.render()
       return
     }
-    const targets = payload.targets
-    if (targets.length === 0) {
-      this.setPlaceholder(this.connectionSelect, d.noConnections)
-      this.runButton.disabled = true
-      return
-    }
-    this.targets = targets
-    const options = targets.map(target => this.option(target.id, describeTarget(target)))
-    const preferred = [selected, this.databasePrefs.lastConnection(), this.deps.config.defaultConnectionId]
-      .find(id => targets.some(target => target.id === id))
-    this.connectionSelect.replaceChildren(...options)
-    if (preferred !== undefined && preferred !== null) this.connectionSelect.value = preferred
+    this.targets = payload.targets
+    this.connection = [this.databasePrefs.lastConnection(), this.deps.config.defaultConnectionId]
+      .find((id): id is string => this.targets.some(target => target.id === id)) ?? this.targets[0]?.id ?? ''
     await this.refreshDatabases()
   }
 
   /** Load the database list, ignoring responses from superseded selections. */
   private async refreshDatabases(): Promise<void> {
     const load = ++this.databaseLoad
-    const d = this.deps.copy.dictionary
-    const connectionId = this.connectionSelect.value
-    this.setPlaceholder(this.databaseSelect, d.defaultDatabase)
-    this.runButton.disabled = true
-    if (connectionId.length === 0) return
+    const connectionId = this.connection
+    this.database = ''
+    this.databases = []
+    this.loadingDatabases = connectionId !== ''
+    this.refreshEditorTarget()
+    this.render()
+    if (connectionId === '') return
     const remembered = this.databasePrefs.get(connectionId)
     const wanted = remembered === undefined ? this.deps.config.defaultDatabase : remembered
-    this.refreshEditorTarget()
     const payload = await listDatabases(connectionId).catch(() => null)
     if (this.disposed || load !== this.databaseLoad) return
-    const options = [this.option('', d.defaultDatabase)]
-    if (payload?.ok === true) {
-      for (const name of payload.databases) options.push(this.option(name, name))
-      if (wanted !== null && !payload.databases.includes(wanted) && remembered !== undefined) {
-        this.databasePrefs.set(connectionId, null)
-      }
-    } else if (wanted !== null) {
-      // A failed listing is not evidence that the saved database disappeared.
-      options.push(this.option(wanted, wanted))
-    }
-    this.databaseSelect.replaceChildren(...options)
-    if (wanted !== null && options.some(option => option.value === wanted)) this.databaseSelect.value = wanted
-    this.databaseSelect.disabled = options.length <= 1
-    this.runButton.disabled = false
+    this.databases = payload?.ok === true ? payload.databases : wanted === null ? [] : [wanted]
+    if (wanted !== null && this.databases.includes(wanted)) this.database = wanted
+    else if (wanted !== null && remembered !== undefined) this.databasePrefs.set(connectionId, null)
+    this.loadingDatabases = false
     this.refreshEditorTarget()
+    this.render()
   }
 
   /** Run, or cancel the run already in flight. */
@@ -396,32 +337,25 @@ export class SqlCard {
       this.controller.abort()
       return
     }
-    if (this.runButton.disabled) return
+    if (this.disposed || this.loadingDatabases || this.connection === '') return
     const d = this.deps.copy.dictionary
-    const connectionId = this.connectionSelect.value
-    if (connectionId.length === 0) {
-      this.panel.showFailure(d.toolUnavailable, d.noConnections)
-      return
-    }
-    // The live selection wins over the remembered one: a pointer press on the
-    // button never collapses it, but a selection made after the last watcher
-    // tick would otherwise be missed.
-    const live = this.readSelection()
-    if (live !== null) this.selection = live
+    const connectionId = this.connection
+    this.selection = this.readSelection()
     const sql = this.effectiveSql()
-    const database = this.databaseSelect.value.length === 0 ? null : this.databaseSelect.value
+    const database = this.database || null
     const controller = new AbortController()
     this.controller = controller
     this.catalog?.abort()
     this.catalog = null
-    this.setBusy(true)
+    this.render()
     this.panel.showBusy()
     try {
       const payload = await executeSql({ sql, connectionId, database, maxRows: null }, controller.signal)
       if (this.disposed) return
-      if (payload.ok) {
+      if (controller.signal.aborted) {
+        this.panel.showCancelled()
+      } else if (payload.ok) {
         this.panel.show(payload.result)
-        this.status.textContent = ''
         // A Host half from before this feature omits the key entirely; that is a
         // stale process, not a deployment choice, and the reader should be told
         // instead of wondering why every header lost its type.
@@ -436,20 +370,17 @@ export class SqlCard {
           failureDetail(d, payload.failure.code, payload.failure.detail, this.deps.config.maxStatements),
           failureHint(d, payload.failure.detail),
         )
-        this.status.textContent = d.error
       }
     } catch (error) {
       if (this.disposed) return
       if (controller.signal.aborted) {
-        this.panel.showFailure(translate(d, 'cancelled'), '')
-        this.status.textContent = translate(d, 'cancelled')
+        this.panel.showCancelled()
       } else {
         this.panel.showFailure(d.gatewayError, error instanceof Error ? error.message : String(error))
-        this.status.textContent = d.error
       }
     } finally {
       if (this.controller === controller) this.controller = null
-      if (!this.disposed) this.setBusy(false)
+      if (!this.disposed) this.render()
     }
   }
 
@@ -472,33 +403,4 @@ export class SqlCard {
     }
   }
 
-  /** Reflect the in-flight state on the run button and pickers. */
-  private setBusy(busy: boolean): void {
-    const d = this.deps.copy.dictionary
-    this.runButton.textContent = busy ? d.cancel : this.selection === null ? d.run : d.runSelection
-    this.runButton.dataset.busy = String(busy)
-    this.connectionSelect.disabled = busy
-    this.databaseSelect.disabled = busy || this.databaseSelect.options.length <= 1
-    if (busy) this.status.textContent = d.running
-  }
-
-  /** Build one option element. */
-  private option(value: string, label: string): HTMLOptionElement {
-    const option = document.createElement('option')
-    option.value = value
-    option.textContent = label
-    return option
-  }
-
-  /** Replace a picker with a single disabled placeholder. */
-  private setPlaceholder(select: HTMLSelectElement, label: string): void {
-    select.replaceChildren(this.option('', label))
-    select.disabled = true
-  }
-}
-
-/** One-line description of a connection for the picker. */
-function describeTarget(target: ConnectionTarget): string {
-  const where = target.host === null ? '' : target.host + (target.port === null ? '' : ':' + target.port)
-  return where.length === 0 ? target.name : target.name + ' · ' + where
 }

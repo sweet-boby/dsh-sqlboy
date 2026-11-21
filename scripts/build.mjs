@@ -33,7 +33,7 @@ async function modules(directory) {
       found.push(...await modules(path))
       continue
     }
-    if (entry.name.endsWith('.ts')) found.push(path)
+    if (/\.tsx?$/.test(entry.name)) found.push(path)
   }
   return found
 }
@@ -60,12 +60,31 @@ await build({
   minify: true,
   format: 'cjs',
   platform: 'browser',
+  jsx: 'automatic',
+  external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'],
   target: ['chrome120'],
   banner: {
     js: 'window.__ModuleLoader__.load({id:"' + PKG + '",factory:(require)=>{var module={exports:{}};var exports=module.exports;',
   },
   footer: { js: 'return module.exports;}});' },
 })
+
+if (process.argv.includes('--harness')) {
+  await build({
+    stdin: {
+      contents: `import * as React from 'react'; import * as JSX from 'react/jsx-runtime';
+        import * as DOM from 'react-dom'; import * as Client from 'react-dom/client';
+        export const modules = { react: React, 'react/jsx-runtime': JSX, 'react-dom': DOM, 'react-dom/client': Client };`,
+      resolveDir: process.cwd(),
+    },
+    outfile: 'harness/react-platform.js',
+    bundle: true,
+    platform: 'browser',
+    format: 'iife',
+    globalName: 'SqlboyHarnessReact',
+    minify: true,
+  })
+}
 
 const bundle = await readFile('lib/client.js', 'utf8')
 if (!bundle.startsWith('window.__ModuleLoader__.load({id:"' + PKG + '",')) {
