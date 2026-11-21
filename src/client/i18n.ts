@@ -21,6 +21,8 @@ export type CopyKey =
   | 'filterColumn' | 'filterApply' | 'filterClear' | 'hideColumn' | 'showAllColumns'
   | 'resetView' | 'filterSummary' | 'hiddenSummary' | 'resizeHint' | 'emptyComment'
   | 'copyColumnComment' | 'catalogFailed' | 'catalogStale'
+  | 'edit' | 'showOriginal' | 'editing' | 'modified' | 'revert' | 'editHint' | 'originalHint'
+  | 'revertHint' | 'editorLabel'
 
 const ZH: Record<CopyKey, string> = {
   run: '运行',
@@ -96,6 +98,15 @@ const ZH: Record<CopyKey, string> = {
   copyColumnComment: '复制注释',
   catalogFailed: '列信息不可用（{reason}）：类型与注释不显示',
   catalogStale: '列信息不可用：Host 半是旧版本，重启 DSH 后生效',
+  edit: '编辑',
+  showOriginal: '原文',
+  editing: '编辑中',
+  modified: '已修改',
+  revert: '还原',
+  editHint: '在这段 SQL 上修改后运行；AI 的原文不会被改动',
+  originalHint: '切回 AI 的原文；草稿会保留，再点编辑继续改',
+  revertHint: '丢掉修改，恢复成 AI 给的 SQL',
+  editorLabel: 'SQL 编辑器',
 }
 
 const EN: Record<CopyKey, string> = {
@@ -172,6 +183,15 @@ const EN: Record<CopyKey, string> = {
   copyColumnComment: 'Copy comment',
   catalogFailed: 'Column info unavailable ({reason}) — types and comments are hidden',
   catalogStale: 'Column info unavailable: the Host half predates this feature — restart DSH',
+  edit: 'Edit',
+  showOriginal: 'Original',
+  editing: 'editing',
+  modified: 'edited',
+  revert: 'Revert',
+  editHint: 'Edit this SQL and run it; the reply itself is never changed',
+  originalHint: 'Back to the original; the draft is kept for the next edit',
+  revertHint: 'Discard the edits and restore the SQL from the reply',
+  editorLabel: 'SQL editor',
 }
 
 /** Failure-code copy for codes the card itself maps to a sentence. */

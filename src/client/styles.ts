@@ -47,6 +47,29 @@ export const CSS = [
   '.dsb-chip[data-tone="warn"]{border-color:var(--dsb-danger);color:var(--dsb-danger)}',
 
   '.dsb-spacer{flex:1 1 auto !important}',
+
+  // Edit mode: the Host's block is hidden, never rewritten, and the editor takes
+  // its place with the same tokens, so the box looks like the reply's own block.
+  '.md-code-block[data-dsb-editing="true"]{display:none !important}',
+  '.dsb-edit{position:relative;height:26px}',
+  '.dsb-edit[data-modified="true"]::after{content:"";position:absolute;top:-3px;right:-3px;width:7px;height:7px;',
+  'border-radius:50%;background:var(--dsb-accent);box-shadow:0 0 0 2px var(--dsb-base)}',
+  '.dsb-editor{margin:16px 0 0;border-radius:var(--dsb-radius);border:1px solid var(--dsb-border);',
+  'background:var(--dsw-alias-markdown-code-block,var(--dsb-tint));transition:border-color .15s ease}',
+  '.dsb-editor[hidden]{display:none}',
+  '.dsb-editor:focus-within{border-color:var(--dsb-accent)}',
+  '.dsb-editor-head{display:flex;align-items:center;gap:8px;padding:5px 8px 5px 14px;',
+  'background:var(--dsw-alias-markdown-code-block-banner,var(--dsb-tint-strong));',
+  'border-top-left-radius:inherit;border-top-right-radius:inherit;font:11px/18px var(--dsw-font-family,system-ui)}',
+  '.dsb-editor-head>*{flex:none}',
+  '.dsb-editor-lang{font-family:var(--ds-font-family-code,ui-monospace,monospace);color:var(--dsb-text)}',
+  '.dsb-editor-badge{color:var(--dsb-accent);font-weight:600}',
+  '.dsb-editor-badge[data-modified="true"]::before{content:"● "}',
+  '.dsb-editor-input{display:block;width:100%;box-sizing:border-box;margin:0;padding:8px 22px 16px;border:0;',
+  'outline:none;resize:none;background:transparent;color:var(--dsb-text);caret-color:var(--dsb-accent);',
+  'font:var(--dsw-font-markdown-code-block,12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace);',
+  'white-space:pre;overflow:auto;tab-size:2;min-height:64px;max-height:60vh;',
+  'border-bottom-left-radius:inherit;border-bottom-right-radius:inherit}',
   '.dsb-status{color:var(--dsb-dim);font-size:11px;white-space:nowrap}',
 
   '.dsb-result{margin:6px 0 0;border:1px solid var(--dsb-border);border-radius:var(--dsb-radius);',

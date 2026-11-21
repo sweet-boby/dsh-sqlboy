@@ -3,19 +3,24 @@
  * action, and the result panel.
  *
  * The card owns only its own DOM and one in-flight request; the conversation
- * itself (the Host's code block) is left untouched and stays visible. A mouse
- * selection inside that block narrows the run to the selected statements.
+ * itself (the Host's code block) is never rewritten. A mouse selection inside
+ * that block narrows the run to the selected statements. Edit mode hides the
+ * block behind an editor seeded with its SQL; while it is open the draft is what
+ * runs, and switching back shows the reply's original text again with the draft
+ * kept for the next edit.
  *
  * @module dsh-sqlboy/client/card
  */
 
 import type { ConnectionTarget } from '../domain/result-set.js'
+import { isDraftModified } from '../domain/sql-draft.js'
 import { pickRunSql } from '../domain/sql-selection.js'
 import { classifySql } from '../domain/statement.js'
 import type { RunnerConfig } from '../wire.js'
 import type { ConnectionsPayload } from '../wire.js'
 import { describeColumns, executeSql, listDatabases } from './api.js'
 import type { SqlFence } from './detect.js'
+import { SqlEditor } from './editor.js'
 import { ResultPanel } from './grid.js'
 import type { GridCopy } from './grid.js'
 import { failureDetail, failureHeadline, failureHint, translate } from './i18n.js'
@@ -53,6 +58,8 @@ export class SqlCard {
   readonly root: HTMLElement
   private readonly bar: HTMLElement
   private readonly runButton: HTMLButtonElement
+  private readonly editButton: HTMLButtonElement
+  private readonly editor: SqlEditor
   private readonly connectionSelect: HTMLSelectElement
   private readonly databaseSelect: HTMLSelectElement
   private readonly chip: HTMLElement
@@ -60,6 +67,8 @@ export class SqlCard {
   private readonly panel: ResultPanel
   private sql: string
   private selection: string | null = null
+  /** Edited copy of the block; null until the reader first opens the editor. */
+  private draft: string | null = null
   private controller: AbortController | null = null
   private catalog: AbortController | null = null
   private disposed = false
@@ -92,6 +101,17 @@ export class SqlCard {
       void this.run()
     })
 
+    this.editButton = document.createElement('button')
+    this.editButton.type = 'button'
+    this.editButton.className = 'dsb-action dsb-edit'
+    this.editButton.addEventListener('click', () => { this.toggleEdit() })
+
+    this.editor = new SqlEditor(d, {
+      onInput: () => { this.onDraftInput() },
+      onExit: () => { this.toggleEdit() },
+      onRevert: () => { this.revertDraft() },
+    })
+
     this.connectionSelect = document.createElement('select')
     this.connectionSelect.className = 'dsb-select'
     this.connectionSelect.setAttribute('aria-label', d.connection)
@@ -120,19 +140,20 @@ export class SqlCard {
     this.status.className = 'dsb-status'
     this.status.textContent = d.notRun
 
-    this.bar.append(this.runButton, this.connectionSelect, this.databaseSelect, this.chip, spacer, this.status)
+    this.bar.append(this.runButton, this.editButton, this.connectionSelect, this.databaseSelect, this.chip, spacer, this.status)
 
     this.panel = new ResultPanel(deps.copy, (copied) => {
       this.status.textContent = copied ? d.copied : d.notRun
     })
 
-    this.root.append(this.bar, this.panel.element)
+    this.root.append(this.editor.element, this.bar, this.panel.element)
     this.root.addEventListener('keydown', (event) => {
       const keyboard = event as KeyboardEvent
       if (keyboard.key !== 'Enter' || !(keyboard.metaKey || keyboard.ctrlKey)) return
       keyboard.preventDefault()
       void this.run()
     })
+    this.updateEditButton()
     this.updateChip()
     void this.fillConnections()
   }
@@ -145,8 +166,15 @@ export class SqlCard {
   update(fence: SqlFence): void {
     this.fence = fence
     if (fence.sql === this.sql) return
+    // An untouched draft follows the reply; an edited one is the reader's work.
+    const followsReply = !isDraftModified(this.draft, this.sql)
     this.sql = fence.sql
+    if (followsReply && this.draft !== null) {
+      this.draft = fence.sql
+      this.editor.text = fence.sql
+    }
     this.selection = null
+    this.updateEditButton()
     this.updateChip()
   }
 
@@ -156,10 +184,10 @@ export class SqlCard {
    */
   refreshSelection(): void {
     if (this.disposed) return
-    const selected = readSelectionSql(this.fence.code)
+    const selected = this.readSelection()
     if (selected === this.selection) return
     this.selection = selected
-    this.runButton.textContent = selected === null ? this.deps.copy.dictionary.run : this.deps.copy.dictionary.runSelection
+    this.refreshRunLabel()
     this.updateChip()
   }
 
@@ -170,21 +198,92 @@ export class SqlCard {
     this.controller = null
     this.catalog?.abort()
     this.catalog = null
+    this.hideBlock(false)
     this.panel.dispose()
     this.root.remove()
   }
 
-  /** The source one run sends: the selection when there is one. */
+  /** The source one run sends: the selection when there is one, of the draft while editing. */
   private effectiveSql(): string {
-    return pickRunSql(this.selection, this.sql)
+    return pickRunSql(this.selection, this.editor.isOpen ? this.editor.text : this.sql)
+  }
+
+  /** The selection that narrows the run, read from whichever surface is showing. */
+  private readSelection(): string | null {
+    return this.editor.isOpen ? this.editor.selectedText() : readSelectionSql(this.fence.code)
+  }
+
+  /** Switch between the reply's block and the editor. */
+  private toggleEdit(): void {
+    if (this.editor.isOpen) {
+      this.draft = this.editor.text
+      this.editor.close()
+      this.hideBlock(false)
+    } else {
+      this.draft ??= this.sql
+      this.editor.text = this.draft
+      this.hideBlock(true)
+      this.editor.open(this.fence.label)
+    }
+    this.selection = null
+    this.refreshRunLabel()
+    this.updateEditButton()
+    this.updateChip()
+  }
+
+  /** Throw the edits away and edit the reply's SQL again. */
+  private revertDraft(): void {
+    this.draft = this.sql
+    this.editor.text = this.sql
+    this.onDraftInput()
+  }
+
+  /** Typing, caret, or selection moved inside the editor. */
+  private onDraftInput(): void {
+    if (this.disposed) return
+    this.draft = this.editor.text
+    this.selection = this.editor.selectedText()
+    this.refreshRunLabel()
+    this.updateEditButton()
+    this.updateChip()
+  }
+
+  /**
+   * Hide or reveal the Host's block. Only an attribute is set; the block's
+   * content and React ownership are untouched.
+   */
+  private hideBlock(hidden: boolean): void {
+    if (hidden) this.fence.card.dataset.dsbEditing = 'true'
+    else delete this.fence.card.dataset.dsbEditing
+  }
+
+  /** Label and modified marker of the edit toggle. */
+  private updateEditButton(): void {
+    const d = this.deps.copy.dictionary
+    const open = this.editor.isOpen
+    const modified = isDraftModified(this.draft, this.sql)
+    this.editButton.textContent = open ? d.showOriginal : d.edit
+    this.editButton.title = open ? d.originalHint : d.editHint
+    this.editButton.setAttribute('aria-pressed', String(open))
+    this.editor.setModified(modified)
+    if (modified) this.editButton.dataset.modified = 'true'
+    else delete this.editButton.dataset.modified
+  }
+
+  /** Run button text for the current selection, unless a run is in flight. */
+  private refreshRunLabel(): void {
+    if (this.controller !== null) return
+    const d = this.deps.copy.dictionary
+    this.runButton.textContent = this.selection === null ? d.run : d.runSelection
   }
 
   /** Show the statement shape and whether the policy will refuse it. */
   private updateChip(): void {
     const d = this.deps.copy.dictionary
     const info = classifySql(this.effectiveSql())
-    const whole = classifySql(this.sql)
+    const whole = classifySql(this.editor.isOpen ? this.editor.text : this.sql)
     const parts: string[] = []
+    if (this.editor.isOpen) parts.push(isDraftModified(this.draft, this.sql) ? d.modified : d.editing)
     if (this.selection !== null) parts.push(d.selection)
     parts.push(info.statements > 1 ? String(info.statements) + ' ' + d.statements : info.keyword || 'SQL')
     const refused = this.deps.config.readOnly && info.kind !== 'read'
@@ -273,7 +372,7 @@ export class SqlCard {
     // The live selection wins over the remembered one: a pointer press on the
     // button never collapses it, but a selection made after the last watcher
     // tick would otherwise be missed.
-    const live = readSelectionSql(this.fence.code)
+    const live = this.readSelection()
     if (live !== null) this.selection = live
     const sql = this.effectiveSql()
     const database = this.databaseSelect.value.length === 0 ? null : this.databaseSelect.value

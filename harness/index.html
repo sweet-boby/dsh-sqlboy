@@ -71,6 +71,18 @@ LIMIT 50;</code></pre></div>
   </div>
 
   <div class="spacer"></div>
+  <p>点「编辑」，原文的框换成可编辑的框，改完直接运行；再点「原文」切回去，草稿还在：</p>
+
+  <!-- Card 5: the editor, open with a modified draft -->
+  <div class="md-code-block" id="card-edit">
+    <div data-code-block-banner><span>sql</span><span>复制</span></div>
+    <div data-code-block-content><pre><code>SELECT status, COUNT(*) AS n
+FROM order_queue
+WHERE created_at &gt;= CURDATE()
+GROUP BY status;</code></pre></div>
+  </div>
+
+  <div class="spacer"></div>
   <p>200 行的结果自己滚动，页面也还能滚（滚轮在表格上不会失效）：</p>
 
   <!-- Card 3: a long result, to check scrolling over the grid -->
@@ -248,7 +260,19 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
     // A single click only selects a cell; there is no panel for it.
     const accountCell = card('card-long').querySelector('.dsb-grid-row .dsb-cell[data-column="1"]')
     if (accountCell) accountCell.click()
-    // Select the second statement of the multi-statement block with the mouse.
+    // Edit mode: open the editor, then change the SQL as a reader would.
+    const editRoot = document.querySelector('#card-edit + .dsb-root')
+    editRoot.querySelector('.dsb-edit').click()
+    await wait(120)
+    const textarea = editRoot.querySelector('textarea')
+    textarea.value = 'SELECT status, COUNT(*) AS n\nFROM order_queue\nWHERE created_at >= CURDATE()\n  AND expired_at IS NULL\nGROUP BY status\nORDER BY n DESC\nLIMIT 20;'
+    textarea.dispatchEvent(new Event('input'))
+    await wait(120)
+    // Run the edited SQL, so the screenshot shows the draft's own result.
+    editRoot.querySelector('.dsb-run').click()
+    await wait(300)
+    // Last, because any click collapses it: select the second statement of the
+    // multi-statement block with the mouse.
     const lines = document.querySelectorAll('#card-multi .line')
     const range = document.createRange()
     range.setStart(lines[3].firstChild, 0)

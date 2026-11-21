@@ -46,6 +46,17 @@ test('selection and column copy exist in both languages', () => {
   assert.equal(fill(en.hiddenSummary, { count: '2' }), '2 columns hidden')
 })
 
+test('edit-mode copy exists in both languages', () => {
+  const zh = dictionaryFor('zh')
+  const en = dictionaryFor('en')
+  assert.equal(zh.edit, '编辑')
+  assert.equal(zh.showOriginal, '原文')
+  assert.equal(zh.revert, '还原')
+  assert.equal(en.edit, 'Edit')
+  assert.equal(en.showOriginal, 'Original')
+  assert.equal(en.revert, 'Revert')
+})
+
 test('fixable server errors come with a next step', () => {
   const zh = dictionaryFor('zh')
   assert.equal(failureHint(zh, "ERROR 1046 (3D000): No database selected"), zh.needsDatabase)
