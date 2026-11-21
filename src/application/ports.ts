@@ -52,6 +52,10 @@ export interface GatewayResult {
   readonly rowCount: number
   readonly affectedRows: number | null
   readonly truncated: boolean
+  /** At least one row's cell count differed from the column count. */
+  readonly ragged: boolean
+  /** Cells the transport cut at its character window. */
+  readonly truncatedCells: number
   readonly messages: readonly string[]
 }
 

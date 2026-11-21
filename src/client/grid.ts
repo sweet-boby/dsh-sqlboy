@@ -9,7 +9,8 @@
  */
 
 import type { ResultSet } from '../domain/result-set.js'
-import type { CopyKey } from './i18n.js'
+import { formatJson, formatMarkdown, formatTsv, formatValues } from './format.js'
+import { fill, type CopyKey } from './i18n.js'
 
 /** View the panel currently shows. */
 export type ResultView = 'table' | 'json' | 'text'
@@ -110,8 +111,7 @@ export class ResultPanel {
     parts.push(d.elapsed + ' ' + String(result.elapsedMs) + ' ms')
     this.meta.textContent = parts.join(' · ')
     this.element.dataset.state = 'ok'
-    this.renderMessages(result)
-    this.renderTruncation(result)
+    this.renderNotices(result)
     this.renderBody()
   }
 
@@ -119,8 +119,9 @@ export class ResultPanel {
    * Show a failure.
    * @param headline - localized sentence for the failure code.
    * @param detail - verbatim external text, or an empty string when the headline says it all.
+   * @param hint - localized next step for a fixable error, or an empty string.
    */
-  showFailure(headline: string, detail: string): void {
+  showFailure(headline: string, detail: string, hint = ''): void {
     this.result = null
     this.element.hidden = false
     this.element.dataset.state = 'error'
@@ -137,7 +138,11 @@ export class ResultPanel {
     }
     const text = document.createElement('span')
     text.textContent = detail
-    this.notice.replaceChildren(strong, text)
+    if (hint.length === 0) {
+      this.notice.replaceChildren(strong, text)
+      return
+    }
+    this.notice.replaceChildren(strong, text, plain(hint))
   }
 
   /** Show an in-flight run: keeps the previous body, swaps the headline. */
@@ -162,14 +167,26 @@ export class ResultPanel {
     this.element.remove()
   }
 
-  /** Say so when the database had more rows than this run asked for. */
-  private renderTruncation(result: ResultSet): void {
-    if (!result.truncated) return
+  /**
+   * Report everything that limits this result, in one place: the row ceiling,
+   * rows the transport could not keep square, cells it cut, and server messages.
+   * @param result - the result just shown.
+   */
+  private renderNotices(result: ResultSet): void {
+    const d = this.copy.dictionary
+    const notes: HTMLElement[] = []
+    if (result.truncated) notes.push(strong(d.truncated))
+    if (result.ragged) notes.push(plain(d.raggedRows))
+    if (result.truncatedCells > 0) notes.push(plain(fill(d.truncatedCells, { count: String(result.truncatedCells) })))
+    if (result.messages.length > 0) notes.push(plain(d.serverMessages + ': ' + result.messages.join(' · ')))
+    if (notes.length === 0) {
+      this.notice.hidden = true
+      this.notice.replaceChildren()
+      return
+    }
     this.notice.hidden = false
     this.notice.dataset.tone = 'info'
-    const strong = document.createElement('strong')
-    strong.textContent = this.copy.dictionary.truncated
-    this.notice.replaceChildren(strong)
+    this.notice.replaceChildren(...notes)
   }
 
   /** Whether every non-null cell in a column looks numeric. */
@@ -182,21 +199,6 @@ export class ResultPanel {
       seen = true
     }
     return seen
-  }
-
-  /** Render the server messages below the rows. */
-  private renderMessages(result: ResultSet): void {
-    if (result.messages.length === 0) {
-      this.notice.hidden = true
-      return
-    }
-    this.notice.hidden = false
-    this.notice.dataset.tone = 'info'
-    const strong = document.createElement('strong')
-    strong.textContent = this.copy.dictionary.serverMessages + ': '
-    const text = document.createElement('span')
-    text.textContent = result.messages.join(' · ')
-    this.notice.replaceChildren(strong, text)
   }
 
   /** Switch view without discarding the result. */
@@ -242,13 +244,17 @@ export class ResultPanel {
     indexHead.className = 'dsb-index'
     indexHead.scope = 'col'
     headRow.append(indexHead)
-    result.columns.forEach((column, index) => {
+    // A cell holding an unescaped '|' arrives as an extra cell, and the wire has
+    // no way to say which cell owned the pipe, so the row is kept whole and the
+    // grid widens rather than dropping values.
+    const widest = result.rows.reduce((width, row) => Math.max(width, row.length), result.columns.length)
+    for (let index = 0; index < widest; index += 1) {
       const th = document.createElement('th')
       th.scope = 'col'
-      th.textContent = column
+      th.textContent = result.columns[index] ?? '?'
       if (ResultPanel.isNumericColumn(result, index)) th.classList.add('dsb-num')
       headRow.append(th)
-    })
+    }
     thead.append(headRow)
     const tbody = document.createElement('tbody')
     result.rows.forEach((row, rowIndex) => {
@@ -346,47 +352,27 @@ export class ResultPanel {
   }
 }
 
-/** Rows as objects, in column order. */
-function toRecords(result: ResultSet): Record<string, string | null>[] {
-  return result.rows.map(row => {
-    const record: Record<string, string | null> = {}
-    result.columns.forEach((column, index) => {
-      const cell = row[index]
-      record[column] = cell === undefined || cell.isNull ? null : cell.text
-    })
-    return record
-  })
+/** Clipboard write with a legacy fallback for non-secure contexts. */
+/**
+ * A note that leads its line.
+ * @param text - already-localized text.
+ * @returns the element.
+ */
+function strong(text: string): HTMLElement {
+  const element = document.createElement('strong')
+  element.textContent = text
+  return element
 }
 
-/** Pretty JSON of the rows. */
-export function formatJson(result: ResultSet): string {
-  return JSON.stringify(toRecords(result), null, 2)
-}
-
-/** Tab-separated text, header included. */
-export function formatTsv(result: ResultSet): string {
-  const lines = [result.columns.join('\t')]
-  for (const row of result.rows) {
-    lines.push(row.map(cell => (cell.isNull ? 'NULL' : cell.text.replace(/\t/g, ' '))).join('\t'))
-  }
-  return lines.join('\n')
-}
-
-/** Markdown table of the rows. */
-export function formatMarkdown(result: ResultSet): string {
-  const escape = (value: string): string => value.replace(/\|/g, '\\|').replace(/\n/g, ' ')
-  const header = '| ' + result.columns.map(escape).join(' | ') + ' |'
-  const separator = '| ' + result.columns.map(() => '---').join(' | ') + ' |'
-  const body = result.rows.map(row => '| ' + row.map(cell => escape(cell.isNull ? 'NULL' : cell.text)).join(' | ') + ' |')
-  return [header, separator, ...body].join('\n')
-}
-
-/** SQL VALUES tuples, one per row, for pasting into a hand-written INSERT. */
-export function formatValues(result: ResultSet): string {
-  const literal = (value: string): string => "'" + value.replace(/'/g, "''") + "'"
-  return result.rows
-    .map(row => '(' + row.map(cell => (cell.isNull ? 'NULL' : literal(cell.text))).join(', ') + ')')
-    .join(',\n')
+/**
+ * A note that follows one.
+ * @param text - already-localized text.
+ * @returns the element.
+ */
+function plain(text: string): HTMLElement {
+  const element = document.createElement('span')
+  element.textContent = text
+  return element
 }
 
 /** Clipboard write with a legacy fallback for non-secure contexts. */

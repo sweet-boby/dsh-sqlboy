@@ -29,7 +29,8 @@
     "test": "node --test \"tests/*.test.mjs\"",
     "check": "tsc --noEmit -p tsconfig.json",
     "lint": "eslint .",
-    "verify": "npm run check && npm run lint && npm test"
+    "verify": "npm run check && npm run lint && npm test",
+    "test:coverage": "node --test --experimental-test-coverage \"tests/*.test.mjs\""
   },
   "engines": {
     "node": ">=22.19.0"

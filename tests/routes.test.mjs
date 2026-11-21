@@ -1,0 +1,266 @@
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { test } from 'node:test'
+import { registerRoutes } from '../lib/infrastructure/http/routes.js'
+import {
+  CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, TOKEN_HEADER,
+} from '../lib/wire.js'
+
+const CONFIG = {
+  token: 'tok',
+  serverName: 'dbx',
+  readOnly: true,
+  maxRows: 100,
+  maxRowsCeiling: 1000,
+  maxStatements: 1,
+  defaultConnectionId: null,
+  defaultDatabase: null,
+}
+
+const RESULT = {
+  columns: ['id'],
+  rows: [[{ text: '1', isNull: false }]],
+  rowCount: 1,
+  affectedRows: null,
+  truncated: false,
+  ragged: false,
+  truncatedCells: 0,
+  messages: [],
+  elapsedMs: 4,
+}
+
+/** Boot the route table on a real HTTP server so the request lifecycle is real. */
+async function boot(overrides = {}) {
+  const handlers = new Map()
+  const server = {
+    register(route) {
+      handlers.set(route.path, route.handler)
+      return () => { handlers.delete(route.path) }
+    },
+  }
+  const seen = []
+  const executeSql = overrides.executeSql ?? {
+    async run(command, signal) {
+      seen.push({ command, signal })
+      return { ok: true, result: RESULT }
+    },
+  }
+  const listTargets = overrides.listTargets ?? {
+    async connections() { return { ok: true, targets: [] } },
+    async databases() { return { ok: true, databases: ['genesis'] } },
+  }
+  const dispose = registerRoutes({ server, executeSql, listTargets, config: CONFIG })
+  const http = createServer((req, res) => {
+    const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
+    const handler = handlers.get(path)
+    if (handler === undefined) {
+      res.writeHead(404)
+      res.end()
+      return
+    }
+    handler(req, res)
+  })
+  await new Promise(resolve => { http.listen(0, '127.0.0.1', resolve) })
+  const { port } = http.address()
+  const url = 'http://127.0.0.1:' + String(port)
+  return {
+    url, seen, dispose,
+    async close() {
+      dispose()
+      await new Promise(resolve => { http.close(resolve) })
+    },
+  }
+}
+
+const post = (url, body, headers = {}) => fetch(url, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', ...headers },
+  body: typeof body === 'string' ? body : JSON.stringify(body),
+})
+
+test('config is served without the token, uncached', async () => {
+  const app = await boot()
+  try {
+    const response = await fetch(app.url + CONFIG_PATH)
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
+    const body = await response.json()
+    assert.equal(body.token, 'tok')
+    assert.equal(body.maxStatements, 1)
+  } finally {
+    await app.close()
+  }
+})
+
+test('HEAD on config answers headers and no body', async () => {
+  const app = await boot()
+  try {
+    const response = await fetch(app.url + CONFIG_PATH, { method: 'HEAD' })
+    assert.equal(response.status, 200)
+    assert.equal(await response.text(), '')
+  } finally {
+    await app.close()
+  }
+})
+
+test('a request without the token is refused with a code, not a sentence', async () => {
+  const app = await boot()
+  try {
+    const response = await fetch(app.url + CONNECTIONS_PATH)
+    assert.equal(response.status, 403)
+    assert.deepEqual(await response.json(), { ok: false, failure: { code: 'unauthorized', detail: '' } })
+  } finally {
+    await app.close()
+  }
+})
+
+test('a token-carrying request lists connections', async () => {
+  const app = await boot({
+    listTargets: {
+      async connections() { return { ok: true, targets: [{ id: 'c1', name: '库', type: 'mysql', host: null, port: null, database: null }] } },
+      async databases() { return { ok: true, databases: [] } },
+    },
+  })
+  try {
+    const response = await fetch(app.url + CONNECTIONS_PATH, { headers: { [TOKEN_HEADER]: 'tok' } })
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    assert.equal(body.ok, true)
+    assert.equal(body.targets[0].name, '库')
+  } finally {
+    await app.close()
+  }
+})
+
+test('databases pass the connection id through', async () => {
+  let asked = null
+  const app = await boot({
+    listTargets: {
+      async connections() { return { ok: true, targets: [] } },
+      async databases(connectionId) { asked = connectionId; return { ok: true, databases: ['genesis'] } },
+    },
+  })
+  try {
+    const response = await fetch(app.url + DATABASES_PATH + '?connectionId=c9', { headers: { [TOKEN_HEADER]: 'tok' } })
+    assert.equal(response.status, 200)
+    assert.equal(asked, 'c9')
+    assert.deepEqual((await response.json()).databases, ['genesis'])
+  } finally {
+    await app.close()
+  }
+})
+
+// Regression: the abort signal must follow the response, not the request. A
+// signal wired to the request's 'close' event is already aborted by the time the
+// use case runs, which silently turned every run into a cancellation.
+test('a run survives its own request body being read', async () => {
+  const app = await boot()
+  try {
+    const response = await post(app.url + EXECUTE_PATH, { sql: 'SELECT 1', connectionId: 'c1', database: null, maxRows: null }, {
+      [TOKEN_HEADER]: 'tok',
+    })
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    assert.equal(body.ok, true)
+    assert.equal(app.seen.length, 1)
+    assert.equal(app.seen[0].signal.aborted, false)
+    assert.deepEqual(app.seen[0].command, { sql: 'SELECT 1', connectionId: 'c1', database: null, maxRows: null })
+  } finally {
+    await app.close()
+  }
+})
+
+test('a client that disconnects aborts the use case', async () => {
+  let observed = null
+  const app = await boot({
+    executeSql: {
+      async run(_command, signal) {
+        observed = signal
+        await new Promise(resolve => { setTimeout(resolve, 120) })
+        return { ok: true, result: RESULT }
+      },
+    },
+  })
+  try {
+    const controller = new AbortController()
+    const pending = fetch(app.url + EXECUTE_PATH, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', [TOKEN_HEADER]: 'tok' },
+      body: JSON.stringify({ sql: 'SELECT 1', connectionId: 'c1', database: null, maxRows: null }),
+      signal: controller.signal,
+    }).catch(() => undefined)
+    await new Promise(resolve => { setTimeout(resolve, 30) })
+    controller.abort()
+    await new Promise(resolve => { setTimeout(resolve, 200) })
+    assert.equal(observed?.aborted, true)
+    await pending
+  } finally {
+    await app.close()
+  }
+})
+
+test('a cross-origin post is refused even with a valid token', async () => {
+  const app = await boot()
+  try {
+    const response = await post(app.url + EXECUTE_PATH, { sql: 'SELECT 1', connectionId: 'c1', database: null, maxRows: null }, {
+      [TOKEN_HEADER]: 'tok',
+      origin: 'http://evil.example',
+    })
+    assert.equal(response.status, 403)
+  } finally {
+    await app.close()
+  }
+})
+
+test('the wrong verb is refused with an allow header', async () => {
+  const app = await boot()
+  try {
+    const response = await fetch(app.url + EXECUTE_PATH, { headers: { [TOKEN_HEADER]: 'tok' } })
+    assert.equal(response.status, 405)
+    assert.equal(response.headers.get('allow'), 'POST')
+  } finally {
+    await app.close()
+  }
+})
+
+test('an invalid body is refused before the use case runs', async () => {
+  const app = await boot()
+  try {
+    const response = await post(app.url + EXECUTE_PATH, '{"sql":""}', { [TOKEN_HEADER]: 'tok' })
+    assert.equal(response.status, 400)
+    const body = await response.json()
+    assert.equal(body.ok, false)
+    assert.equal(body.failure.code, 'gateway-error')
+    assert.equal(app.seen.length, 0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a failing use case answers 502 with its code and detail', async () => {
+  const app = await boot({
+    executeSql: {
+      async run() { return { ok: false, failure: { code: 'read-only-blocked', detail: '' } } },
+    },
+  })
+  try {
+    const response = await post(app.url + EXECUTE_PATH, { sql: 'DELETE FROM t', connectionId: 'c1', database: null, maxRows: null }, {
+      [TOKEN_HEADER]: 'tok',
+    })
+    assert.equal(response.status, 502)
+    assert.deepEqual(await response.json(), { ok: false, failure: { code: 'read-only-blocked', detail: '' } })
+  } finally {
+    await app.close()
+  }
+})
+
+test('disposing the plugin unregisters every route', async () => {
+  const app = await boot()
+  const before = await fetch(app.url + CONFIG_PATH)
+  assert.equal(before.status, 200)
+  app.dispose()
+  const after = await fetch(app.url + CONFIG_PATH)
+  assert.equal(after.status, 404)
+  await app.close()
+})

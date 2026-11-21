@@ -20,7 +20,7 @@ export interface ResultCell {
 export interface ResultSet {
   /** Column names in result order. */
   readonly columns: readonly string[]
-  /** Row-major cell matrix; each row carries one cell per column. */
+  /** Row-major cell matrix; a row may carry more cells than there are columns. */
   readonly rows: readonly (readonly ResultCell[])[]
   /** Rows the connection reported for this response. */
   readonly rowCount: number
@@ -28,6 +28,10 @@ export interface ResultSet {
   readonly affectedRows: number | null
   /** The connection holds more rows than this execution asked for. */
   readonly truncated: boolean
+  /** At least one row's cell count differed from the column count. */
+  readonly ragged: boolean
+  /** Cells the transport cut at its character window. */
+  readonly truncatedCells: number
   /** Server messages (warnings, notices) attached to the response. */
   readonly messages: readonly string[]
   /** Wall-clock round trip, measured by the application layer. */

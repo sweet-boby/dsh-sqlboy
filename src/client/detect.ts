@@ -54,13 +54,28 @@ export function readLabel(card: HTMLElement): string | null {
 export function readFence(card: HTMLElement): SqlFence | null {
   const code = card.querySelector<HTMLElement>(CONTENT_SELECTOR)
   if (code === null) return null
-  const text = code.textContent ?? ''
-  const sql = normalizeSql(text)
-  if (sql.length === 0) return null
+  const sql = normalizeSql(code.textContent ?? '')
   const label = readLabel(card)
-  const labelledSql = label !== null && isSqlLanguage(label)
-  if (!labelledSql && !looksLikeSql(sql)) return null
+  if (decideFenceLanguage(label, sql) === null) return null
   return { card, code, sql, label }
+}
+
+/**
+ * Decide whether a rendered block should carry a runner.
+ *
+ * A SQL label wins outright. Any other label means the author asked for another
+ * language, so the block is left alone even when its text looks like SQL — a
+ * Python snippet full of SELECT strings must not gain a database button. Only
+ * an unlabelled block is guessed at from its content.
+ * @param label - lower-cased banner label, or null when the block printed none.
+ * @param sql - normalized source text.
+ * @returns the fence language, or null when this block is not SQL.
+ */
+export function decideFenceLanguage(label: string | null, sql: string): string | null {
+  if (sql.length === 0) return null
+  if (label !== null && isSqlLanguage(label)) return label
+  if (label !== null) return null
+  return looksLikeSql(sql) ? 'sql' : null
 }
 
 /**

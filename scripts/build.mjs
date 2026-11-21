@@ -20,7 +20,9 @@ await build({
     'src/domain/statement.ts', 'src/domain/sql-source.ts', 'src/domain/result-set.ts',
     'src/application/execute-sql.ts', 'src/application/list-targets.ts', 'src/application/ports.ts',
     'src/infrastructure/dbx/dbx-sql-gateway.ts', 'src/infrastructure/dbx/markdown-table.ts',
-    'src/infrastructure/cordis/tool-invoker.ts', 'src/infrastructure/http/routes.ts'],
+    'src/infrastructure/cordis/tool-invoker.ts', 'src/infrastructure/http/routes.ts',
+    // Browser-half modules with no DOM dependency, so tests can import them.
+    'src/client/format.ts', 'src/client/i18n.ts', 'src/client/prefs.ts', 'src/client/detect.ts'],
   outdir: 'lib',
   outbase: 'src',
   bundle: false,

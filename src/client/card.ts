@@ -16,7 +16,8 @@ import { executeSql, listDatabases } from './api.js'
 import type { SqlFence } from './detect.js'
 import { ResultPanel } from './grid.js'
 import type { GridCopy } from './grid.js'
-import { failureDetail, failureHeadline, translate } from './i18n.js'
+import { failureDetail, failureHeadline, failureHint, translate } from './i18n.js'
+import { createDatabasePrefs } from './prefs.js'
 
 /** Everything a card needs from the mount. */
 export interface CardDeps {
@@ -29,6 +30,18 @@ export interface CardDeps {
    * @returns the connections payload.
    */
   readonly connections: () => Promise<ConnectionsPayload>
+}
+
+/**
+ * localStorage, or undefined when the browser refuses to expose it.
+ * @returns the store, or undefined.
+ */
+function safeStorage(): Storage | undefined {
+  try {
+    return window.localStorage
+  } catch {
+    return undefined
+  }
 }
 
 /** A live card bound to one code block. */
@@ -46,6 +59,7 @@ export class SqlCard {
   private controller: AbortController | null = null
   private disposed = false
   private databasesFor: string | null = null
+  private readonly databasePrefs = createDatabasePrefs(safeStorage())
 
   /**
    * @param fence - the code block this card runs.
@@ -82,6 +96,12 @@ export class SqlCard {
     this.databaseSelect.className = 'dsb-select'
     this.databaseSelect.setAttribute('aria-label', d.database)
     this.databaseSelect.disabled = true
+    this.databaseSelect.addEventListener('change', () => {
+      const connectionId = this.connectionSelect.value
+      if (connectionId.length === 0) return
+      const chosen = this.databaseSelect.value
+      this.databasePrefs.set(connectionId, chosen.length === 0 ? null : chosen)
+    })
 
     this.chip = document.createElement('span')
     this.chip.className = 'dsb-chip'
@@ -192,8 +212,16 @@ export class SqlCard {
         for (const name of payload.databases) options.push(this.option(name, name))
       }
       this.databaseSelect.replaceChildren(...options)
-      const wanted = this.deps.config.defaultDatabase
-      if (wanted !== null && payload.ok && payload.databases.includes(wanted)) this.databaseSelect.value = wanted
+      if (payload.ok) {
+        // A DBX connection often carries no default database, so the last choice
+        // on this connection wins over configuration, which wins over nothing.
+        const remembered = this.databasePrefs.get(connectionId)
+        const wanted = remembered ?? this.deps.config.defaultDatabase
+        if (wanted !== null && payload.databases.includes(wanted)) this.databaseSelect.value = wanted
+        if (wanted !== null && !payload.databases.includes(wanted) && remembered !== null) {
+          this.databasePrefs.set(connectionId, null)
+        }
+      }
     }
     this.databaseSelect.disabled = this.databaseSelect.options.length <= 1
   }
@@ -232,6 +260,7 @@ export class SqlCard {
         this.panel.showFailure(
           failureHeadline(d, payload.failure.code),
           failureDetail(d, payload.failure.code, payload.failure.detail, this.deps.config.maxStatements),
+          failureHint(d, payload.failure.detail),
         )
         this.status.textContent = d.error
       }

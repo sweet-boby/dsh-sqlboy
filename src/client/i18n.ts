@@ -13,7 +13,8 @@ export type CopyKey =
   | 'emptyResult' | 'error' | 'copy' | 'copied' | 'copyTsv' | 'copyJson' | 'copyMarkdown' | 'copyInsert'
   | 'table' | 'json' | 'raw' | 'notRun' | 'runHint' | 'close' | 'cellDetail' | 'statements'
   | 'toolUnavailable' | 'readOnlyBlocked' | 'emptySql' | 'tooManyStatements' | 'cancelled'
-  | 'gatewayError' | 'unauthorized' | 'statementLimit'
+  | 'gatewayError' | 'unauthorized' | 'statementLimit' | 'needsDatabase' | 'unknownTable'
+  | 'raggedRows' | 'truncatedCells'
 
 const ZH: Record<CopyKey, string> = {
   run: '运行',
@@ -54,6 +55,10 @@ const ZH: Record<CopyKey, string> = {
   gatewayError: '数据库返回错误',
   unauthorized: '请求被拒绝，刷新页面后重试',
   statementLimit: '本块 {count} 条语句，上限 {limit} 条',
+  needsDatabase: '这个连接没有默认库：先在上面的下拉里选一个库',
+  unknownTable: '表不在当前库里：确认上面的库选择，或用 库名.表名 全限定',
+  raggedRows: '有行的列数和表头不一致（单元格里含 | 或换行），已按原样展开',
+  truncatedCells: '{count} 个单元格超过 transport 上限被截断',
 }
 
 const EN: Record<CopyKey, string> = {
@@ -95,6 +100,10 @@ const EN: Record<CopyKey, string> = {
   gatewayError: 'The database reported an error',
   unauthorized: 'Request rejected — reload the page and retry',
   statementLimit: '{count} statements here, limit {limit}',
+  needsDatabase: 'This connection has no default database — pick one above',
+  unknownTable: 'That table is not in the selected database — check the picker or qualify it',
+  raggedRows: 'Some rows do not match the header width (a cell held | or a newline); shown as-is',
+  truncatedCells: '{count} cells were cut at the transport limit',
 }
 
 /** Failure-code copy for codes the card itself maps to a sentence. */
@@ -172,4 +181,23 @@ export function failureDetail(
     return ''
   }
   return detail
+}
+
+/** MySQL server codes whose remedy is on screen, next to the error itself. */
+const HINTS: readonly { readonly pattern: RegExp; readonly key: CopyKey }[] = [
+  { pattern: /ERROR 1046.*No database selected/iu, key: 'needsDatabase' },
+  { pattern: /ERROR 1146.*doesn't exist/iu, key: 'unknownTable' },
+]
+
+/**
+ * A localized next step for a database error the user can fix in the card.
+ * @param dictionary - the active copy table.
+ * @param detail - verbatim error text from the Host half.
+ * @returns the hint, or an empty string when none applies.
+ */
+export function failureHint(dictionary: Record<CopyKey, string>, detail: string): string {
+  for (const { pattern, key } of HINTS) {
+    if (pattern.test(detail)) return dictionary[key]
+  }
+  return ''
 }

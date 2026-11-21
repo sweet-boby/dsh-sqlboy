@@ -12,7 +12,7 @@
 import type { ExecuteCommand, GatewayResult, SqlGateway, ToolInvoker } from '../../application/ports.js'
 import { GatewayError } from '../../application/ports.js'
 import type { ConnectionTarget, ResultCell } from '../../domain/result-set.js'
-import { columnIndex, parseMarkdownTable, parseRowCount, parseServerMessages } from './markdown-table.js'
+import { columnIndex, parseToolText } from './markdown-table.js'
 
 /** Construction options for the DBX gateway. */
 export interface DbxGatewayOptions {
@@ -22,8 +22,8 @@ export interface DbxGatewayOptions {
   readonly serverName: string
 }
 
-/** DBX renders SQL NULL as this literal; a genuine string 'NULL' is indistinguishable on this transport. */
-const NULL_TEXT = 'NULL'
+/** Widest cell window DBX accepts; long values survive this far. */
+const CELL_CHAR_LIMIT = 4000
 
 /** Build a DBX gateway. */
 export class DbxSqlGateway implements SqlGateway {
@@ -47,8 +47,8 @@ export class DbxSqlGateway implements SqlGateway {
       signal,
     })
     if (!outcome.ok) throw new GatewayError(outcome.code, outcome.detail)
-    const table = parseMarkdownTable(outcome.text)
-    if (table === null) return []
+    const table = parseToolText(outcome.text)
+    if (table === null || table.header.length === 0) return []
     const id = columnIndex(table.header, 'id')
     const name = columnIndex(table.header, 'name')
     const type = columnIndex(table.header, 'type')
@@ -74,15 +74,17 @@ export class DbxSqlGateway implements SqlGateway {
       signal,
     })
     if (!outcome.ok) throw new GatewayError(outcome.code, outcome.detail)
-    const table = parseMarkdownTable(outcome.text)
-    if (table !== null) {
+    const table = parseToolText(outcome.text)
+    if (table !== null && table.header.length > 0) {
       const nameIndex = Math.max(columnIndex(table.header, 'database'), columnIndex(table.header, 'name'), 0)
-      return table.rows.map(row => cellAt(row, nameIndex)).filter(name => name.length > 0)
+      return table.rows.map(row => cellTextAt(row, nameIndex)).filter(name => name.length > 0)
     }
+    // A list-shaped answer: drop the leading sentence and any heading line,
+    // which the server closes with a colon in either width.
     return outcome.text
       .split('\n')
       .map(line => line.replace(/^\s*[-*]\s*/, '').trim())
-      .filter(line => line.length > 0 && !line.endsWith(':'))
+      .filter(line => line.length > 0 && !/[:：]$/u.test(line))
   }
 
   /** @inheritdoc */
@@ -91,9 +93,7 @@ export class DbxSqlGateway implements SqlGateway {
       connection_id: command.connectionId,
       sql: command.sql,
       max_rows: command.maxRows,
-      // Ask for the widest cell window DBX allows so long values survive the
-      // round trip; the card still truncates visually.
-      cell_char_limit: 4000,
+      cell_char_limit: CELL_CHAR_LIMIT,
     }
     if (command.database !== null) args.database = command.database
     const outcome = await this.options.invoker.call({
@@ -102,43 +102,46 @@ export class DbxSqlGateway implements SqlGateway {
       signal,
     })
     if (!outcome.ok) throw new GatewayError(outcome.code, outcome.detail)
-    const messages = parseServerMessages(outcome.text)
-    const table = parseMarkdownTable(outcome.text)
+    const table = parseToolText(outcome.text)
     if (table === null) {
-      const affected = /Query executed\.\s*(\d+)\s+row\(s\) affected/i.exec(outcome.text)
       return {
         columns: [],
         rows: [],
         rowCount: 0,
-        affectedRows: affected === null ? null : Number(affected[1]),
+        affectedRows: null,
         truncated: false,
-        messages,
+        ragged: false,
+        truncatedCells: 0,
+        messages: [],
       }
     }
-    const rows = table.rows.map(row => table.header.map((_, index): ResultCell => {
-      const text = cellAt(row, index)
-      return { text, isNull: text === NULL_TEXT }
-    }))
-    const reported = parseRowCount(outcome.text)
-    const rowCount = reported ?? rows.length
+    const rowCount = table.rowCount ?? table.rows.length
+    const truncated = table.affectedRows === null && rowCount >= command.maxRows
     return {
       columns: table.header,
-      rows,
+      rows: table.rows,
       rowCount,
-      affectedRows: null,
-      truncated: rowCount >= command.maxRows,
-      messages,
+      affectedRows: table.affectedRows,
+      truncated,
+      ragged: table.ragged,
+      truncatedCells: table.truncatedCells,
+      messages: table.messages,
     }
   }
 }
 
-/** Read one cell, tolerating rows the server rendered short. */
-function cellAt(row: readonly string[], index: number): string {
+/** Read one cell's text, tolerating rows the server rendered short. */
+function cellTextAt(row: readonly ResultCell[], index: number): string {
   if (index < 0) return ''
-  return row[index] ?? ''
+  return row[index]?.text ?? ''
+}
+
+/** Read one cell, tolerating rows the server rendered short. */
+function cellAt(row: readonly ResultCell[], index: number): string {
+  return cellTextAt(row, index)
 }
 
 /** An empty cell means "not reported" for connection metadata. */
 function emptyToNull(value: string): string | null {
-  return value.length === 0 || value === NULL_TEXT ? null : value
+  return value.length === 0 || value === 'NULL' ? null : value
 }

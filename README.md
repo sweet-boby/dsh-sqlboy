@@ -52,12 +52,14 @@ DBX MCP 的工具全部返回 Markdown 文本（`crates/dbx-mcp/src/server.rs` �
 2 row(s)
 ```
 
-由此带来的**阶段 1 硬约束**（`infrastructure/dbx/markdown-table.ts` 忠实处理了它们）：
+真实格式比"标准 Markdown 表格"糟，`markdown-table.ts` 是按**实测输出**写的（不是按 Markdown 规范）：
 
-1. 列类型丢失，单元格只有文本；NULL 用字面量 `NULL` 表示，与字符串 `'NULL'` 不可区分。
-2. 单元格内换行被折成空格，`|` 被转义成 `\|`。
-3. 字符串默认截断到 200 字符（本插件显式传 `cell_char_limit: 4000`，DBX 上限）。
-4. 单次最多 1000 行，默认 100 行（`max_rows`）；超出时插件在结果面板提示「结果已截断」。
+1. **行数行是 `(4 rows, 2546ms)`**，行数与服务端耗时在一起 —— 不是 `4 row(s)`。解析器同时容忍两种写法。
+2. **单元格里的 `|` 不转义**，原样写回。于是这一行比表头多出单元格，且无法判断多出来的属于哪一列。插件不猜：整行保留、表格标记 `ragged`、网格按最宽的行扩列，并在结果下方提示「有行的列数和表头不一致」。
+3. **单元格里的换行也不折叠**，一行逻辑数据会占多个物理行。解析器把不以 `|` 开头的行并回上一条记录。
+4. **超长单元格**被截断并追加 `[chars 0..200; next cell_char_offset=200]`；标记被剥离、计入 `truncatedCells`，已到达的文本保留（插件显式传 `cell_char_limit: 4000`）。
+5. 列类型丢失，NULL 用字面量 `NULL`，与字符串 `'NULL'` 不可区分；空单元格是空串，不是 NULL。
+6. 单次最多 1000 行，默认 100 行（`max_rows`）；达到上限时提示「结果已截断」。
 
 阶段 2 直连数据库后这些都消失：`ResultCell` 可以扩展出类型与真实 null，网格就能做类型着色、右对齐、单元格编辑等 DBX `DataGrid` 的能力。
 
@@ -73,6 +75,18 @@ DBX MCP 的工具全部返回 Markdown 文本（`crates/dbx-mcp/src/server.rs` �
 - 卡片是代码块**后面的兄弟节点**，宿主重渲染替换掉代码块时自动跟随重建，从不修改消息内容。
 
 如果以后宿主暴露 fence slot，`client/index.ts` 的挂载点换成 slot 即可，其余不动。
+
+## 选择数据库
+
+DBX 的连接默认**没有绑定库**（`database: null`），而 `dbx_execute_query` 不带 `database` 时就是不选库，
+于是 `SELECT ... FROM media_ad_account` 会拿到 `ERROR 1046 No database selected` —— 这不是插件坏了，是少了一步。
+
+现在的处理：
+
+- 选中连接后立即拉该连接的库列表；**上次在这个连接上用过的库会被记住**（`localStorage`，见 `client/prefs.ts`），
+  其次是配置里的 `defaultDatabase`，都没有就保持「连接默认库」；
+- 真的没选库时，`1046` / `1146` 的原文照旧透出，但同时给一句中文提示（"先在上面的下拉里选一个库" /
+  "表不在当前库里"），见 `i18n.ts` 的 `failureHint`。
 
 ## 安全模型
 
@@ -131,7 +145,8 @@ dsh plugin --profile web remove dsh-sqlboy
 cd /Users/staff/myProject/dsh-sqlboy
 npm install          # esbuild + typescript
 npm run build        # lib/index.js（Host，逐文件 ESM）+ lib/client.js（浏览器，ModuleLoader 包装）
-npm test             # node --test：分类、Markdown 解析、用例策略，18 个用例
+npm test             # node --test：71 个用例（见下）
+npm run test:coverage # 同上，带覆盖率
 npm run check        # tsc --noEmit
 npm run lint         # eslint（flat config：类型 import、no-any、行尾、禁 as unknown）
 npm run verify       # check + lint + test，提交前跑这个
@@ -143,6 +158,20 @@ npm run verify       # check + lint + test，提交前跑这个
 git log --oneline    # 提交历史
 npm run build        # 改完源码重新构建（profile 是 link: 安装，构建即生效，Host 需重启）
 ```
+
+测试覆盖（`tests/`，全部只依赖 `lib/` 构建产物，不需要 DSH、不需要数据库）：
+
+| 文件 | 覆盖什么 |
+| --- | --- |
+| `markdown-table.test.mjs` | 解析器；夹具是从 `dbx_execute_query` **原样抓的真实输出**：行数行、单元格里的 `|`、单元格里的换行、截断标记、server messages、affected rows |
+| `routes.test.mjs` | 四条 HTTP 路由，跑在真实 `node:http` 上：token 校验、Origin 校验、方法校验、坏 body、404/405/502、取消传播，以及**回归用例**「请求体读完不会把执行误判为取消」 |
+| `dbx-gateway.test.mjs` | 工具名 `mcp__dbx__*`、`database` 省略规则、`cell_char_limit`、ragged/truncated 透传、失败码透传 |
+| `execute-sql.test.mjs` | 只读闸门、语句数上限、行数夹取、计时与失败归类 |
+| `statement.test.mjs` | 语句分类（`WITH … INSERT` 是写、注释剥离、多语句计数） |
+| `format.test.mjs` | TSV / JSON / Markdown / VALUES 四种复制格式，含 NULL、含 `|`、含 tab、含引号、超宽行 |
+| `i18n.test.mjs` | 字典选择、模板填充、失败文案只由 code 决定、`1046/1146` 提示 |
+| `prefs.test.mjs` | 库选择记忆：按连接存取、上限、JSON 损坏、存储被拒、无存储 |
+| `detect.test.mjs` | 代码块判定：SQL 标签、别的语言标签不劫持、无标签时按内容嗅探 |
 
 浏览器界面可以不启动 DSH 单独看：`harness/index.html` 用桩 `fetch` 喂真实结构的数据，
 直接 `open harness/index.html`（截图 `harness/harness.png` 就是这么来的）。
@@ -158,6 +187,9 @@ npm run build        # 改完源码重新构建（profile 是 link: 安装，构
 - 无 token 的 POST 返回 403；
 - 浏览器 bundle 进入 boot manifest（`plugins/??dsh-sqlboy/client.js`）并能被 Host 正常吐出；
 - 客户端在真实宿主 DOM 契约下渲染、成功/失败两种状态、中文文案（`harness/harness.png`）；
+- **真实数据跑通**：`测试库` + `genesis` 执行对话里那条 SQL，返回 4 行、`rowCount=4`、`ragged=false`，
+  首行 `521384 / 1864042636816523 / 15 / 73 / 0 / 拉数据勿用`；
+- 不选库时 `1046` 原文 + 中文提示同时出现；
 - 失败响应已无英文散文：`{"code":"read-only-blocked","detail":""}`、`{"code":"unauthorized","detail":""}`；
 - 改名后 `/dsh-sqlboy/*` 生效、旧 `/dsh-sql-runner/*` 返回 404、boot manifest 里是 `dsh-sqlboy/client.js`。
 
