@@ -7,11 +7,11 @@
  */
 
 import {
-  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, TOKEN_HEADER,
+  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, SCHEMA_PATH, TOKEN_HEADER,
 } from '../wire.js'
 import type {
   ColumnsPayload, ColumnsRequestBody, ConnectionsPayload, DatabasesPayload, ExecutePayload,
-  ExecuteRequestBody, RunnerConfig,
+  ExecuteRequestBody, RunnerConfig, SchemaPayload, SchemaRequestBody,
 } from '../wire.js'
 
 /** Cached bootstrap facts for this page; a reload re-reads the token. */
@@ -86,6 +86,27 @@ export async function describeColumns(body: ColumnsRequestBody, signal: AbortSig
     return { ok: false, failure: { code: 'gateway-error', detail: 'HTTP ' + String(response.status) } }
   }
   return await response.json() as ColumnsPayload
+}
+
+/**
+ * Ask the Host for completion catalog facts.
+ * @param body - target, plus the tables to describe (empty for the table listing).
+ * @param signal - cancellation when the editor closes.
+ * @returns the catalog payload.
+ */
+export async function describeSchema(body: SchemaRequestBody, signal: AbortSignal): Promise<SchemaPayload> {
+  const headers = { ...await authorizedHeaders(), 'content-type': 'application/json' }
+  const response = await fetch(SCHEMA_PATH, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers,
+    body: JSON.stringify(body),
+    signal,
+  })
+  if (!response.ok) {
+    return { ok: false, failure: { code: 'gateway-error', detail: 'HTTP ' + String(response.status) } }
+  }
+  return await response.json() as SchemaPayload
 }
 
 /**

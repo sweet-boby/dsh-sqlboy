@@ -65,11 +65,7 @@ export const CSS = [
   '.dsb-editor-lang{font-family:var(--ds-font-family-code,ui-monospace,monospace);color:var(--dsb-text)}',
   '.dsb-editor-badge{color:var(--dsb-accent);font-weight:600}',
   '.dsb-editor-badge[data-modified="true"]::before{content:"● "}',
-  '.dsb-editor-input{display:block;width:100%;box-sizing:border-box;margin:0;padding:8px 22px 16px;border:0;',
-  'outline:none;resize:none;background:transparent;color:var(--dsb-text);caret-color:var(--dsb-accent);',
-  'font:var(--dsw-font-markdown-code-block,12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace);',
-  'white-space:pre;overflow:auto;tab-size:2;min-height:64px;max-height:60vh;',
-  'border-bottom-left-radius:inherit;border-bottom-right-radius:inherit}',
+  '.dsb-editor-cm{border-bottom-left-radius:inherit;border-bottom-right-radius:inherit;overflow:hidden}',
   '.dsb-status{color:var(--dsb-dim);font-size:11px;white-space:nowrap}',
 
   '.dsb-result{margin:6px 0 0;border:1px solid var(--dsb-border);border-radius:var(--dsb-radius);',

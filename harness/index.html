@@ -121,7 +121,7 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
 
   const CONFIG = {
     token: 'harness', serverName: 'dbx', readOnly: true, maxRows: 100, maxRowsCeiling: 1000,
-    maxStatements: 1, columnMetadata: true, defaultConnectionId: 'c-dev', defaultDatabase: null,
+    maxStatements: 1, columnMetadata: true, completion: true, defaultConnectionId: 'c-dev', defaultDatabase: null,
   }
   // A Host half from before the catalog feature omits the key instead of setting
   // it false; ?stale=1 reproduces that so the explanation can be checked.
@@ -221,6 +221,28 @@ SELECT COUNT(*) AS total FROM orders;</code></pre></div>
         })
       }
       return reply(COLUMNS)
+    }
+    if (path.endsWith('/schema')) {
+      const request = body()
+      if (request.tables.length === 0) {
+        return reply({ ok: true, columns: [], failures: [], tables: [
+          { name: 'media_ad_account', kind: 'BASE TABLE', comment: '媒体账户表' },
+          { name: 'media_account_daily', kind: 'BASE TABLE', comment: '媒体账户日报' },
+          { name: 'material', kind: 'BASE TABLE', comment: '素材表' },
+          { name: 'order_queue', kind: 'BASE TABLE', comment: '订单队列' },
+          { name: 'orders', kind: 'BASE TABLE', comment: '订单表' },
+        ] })
+      }
+      const wanted = request.tables[0].split('.').pop().toLowerCase()
+      if (wanted === 'media_account_daily') {
+        return reply({ ok: true, tables: [], failures: [], columns: [
+          { name: 'id', type: 'bigint(20)', nullable: false, defaultValue: null, comment: '主键', primaryKey: true, table: 'genesis.media_account_daily' },
+          { name: 'business_id', type: 'int(11)', nullable: false, defaultValue: '0', comment: '业务/项目id', primaryKey: false, table: 'genesis.media_account_daily' },
+          { name: 'business_date', type: 'date', nullable: false, defaultValue: null, comment: '统计日期', primaryKey: false, table: 'genesis.media_account_daily' },
+          { name: 'cost', type: 'decimal(12,2)', nullable: false, defaultValue: '0.00', comment: '消耗', primaryKey: false, table: 'genesis.media_account_daily' },
+        ] })
+      }
+      return reply({ ok: true, tables: [], failures: [], columns: COLUMNS.columns.filter(c => c.table.split('.').pop() === wanted) })
     }
     if (path.endsWith('/execute')) {
       const sql = body().sql

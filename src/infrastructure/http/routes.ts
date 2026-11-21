@@ -17,14 +17,15 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { SqlFailure } from '../../domain/result-set.js'
 import type { DescribeColumns } from '../../application/describe-columns.js'
+import type { DescribeSchema } from '../../application/describe-schema.js'
 import type { ExecuteSql } from '../../application/execute-sql.js'
 import type { ListTargets } from '../../application/list-targets.js'
 import {
-  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, TOKEN_HEADER,
+  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, SCHEMA_PATH, TOKEN_HEADER,
 } from '../../wire.js'
 import type {
   ColumnsPayload, ColumnsRequestBody, ConnectionsPayload, DatabasesPayload, ExecutePayload,
-  ExecuteRequestBody, RunnerConfig,
+  ExecuteRequestBody, RunnerConfig, SchemaPayload, SchemaRequestBody,
 } from '../../wire.js'
 
 /** Largest request body this route accepts, in bytes. */
@@ -57,6 +58,8 @@ export interface RouteDeps {
   readonly listTargets: ListTargets
   /** Catalog lookup that enriches result headers. */
   readonly describeColumns: DescribeColumns
+  /** Catalog lookup that feeds the editor's completion list. */
+  readonly describeSchema: DescribeSchema
   /** Bootstrap facts, including the request token. */
   readonly config: RunnerConfig
 }
@@ -114,6 +117,30 @@ export function registerRoutes(deps: RouteDeps): () => void {
           ok: true,
           columns: outcome.columns,
           attempted: outcome.attempted,
+          failures: outcome.failures,
+        }
+        writeJson(res, 200, payload)
+      })
+    } }),
+    deps.server.register({ kind: 'exact', path: SCHEMA_PATH, handler: (req, res) => {
+      if (!allowMethod(req, res, ['POST'])) return
+      if (!authorized(req, deps.config.token) || !sameOrigin(req)) return deny(res)
+      void withCancellation(res, async signal => {
+        let body: SchemaRequestBody
+        try {
+          body = parseSchemaBody(await readBody(req))
+        } catch (error) {
+          writeFailure(res, 400, { code: 'gateway-error', detail: error instanceof Error ? error.message : '' })
+          return
+        }
+        const outcome = await deps.describeSchema.run(
+          { connectionId: body.connectionId, database: body.database, tables: body.tables },
+          signal,
+        )
+        const payload: SchemaPayload = {
+          ok: true,
+          tables: outcome.tables,
+          columns: outcome.columns,
           failures: outcome.failures,
         }
         writeJson(res, 200, payload)
@@ -245,6 +272,22 @@ function parseColumnsBody(text: string): ColumnsRequestBody {
   if (typeof connectionId !== 'string' || connectionId.length === 0) throw new Error('connectionId is required')
   if (database !== null && typeof database !== 'string') throw new Error('database must be a string or null')
   return { sql, connectionId, database }
+}
+
+/** Validate the completion catalog body at the HTTP boundary. */
+function parseSchemaBody(text: string): SchemaRequestBody {
+  const parsed: unknown = JSON.parse(text)
+  if (typeof parsed !== 'object' || parsed === null) throw new Error('expected a JSON object')
+  const record = parsed as Record<string, unknown>
+  const { connectionId, database, tables } = record
+  if (typeof connectionId !== 'string' || connectionId.length === 0) throw new Error('connectionId is required')
+  if (database !== null && typeof database !== 'string') throw new Error('database must be a string or null')
+  if (tables !== undefined && tables !== null) {
+    if (!Array.isArray(tables) || tables.some(entry => typeof entry !== 'string')) {
+      throw new Error('tables must be an array of strings')
+    }
+  }
+  return { connectionId, database, tables: Array.isArray(tables) ? tables as string[] : [] }
 }
 
 /** Write one classified failure. */

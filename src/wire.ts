@@ -8,6 +8,7 @@
 
 import type { ColumnMeta } from './domain/column-meta.js'
 import type { ConnectionTarget, ResultSet, SqlFailure } from './domain/result-set.js'
+import type { TableInfo } from './domain/table-meta.js'
 
 /** Path the browser reads runner facts and its request token from. */
 export const CONFIG_PATH = '/dsh-sqlboy/config.json'
@@ -19,6 +20,8 @@ export const DATABASES_PATH = '/dsh-sqlboy/databases'
 export const EXECUTE_PATH = '/dsh-sqlboy/execute'
 /** Path that describes the columns of a statement's tables. */
 export const COLUMNS_PATH = '/dsh-sqlboy/columns'
+/** Path that serves the catalog facts the editor's completion list uses. */
+export const SCHEMA_PATH = '/dsh-sqlboy/schema'
 /** Header carrying the per-boot request token. */
 export const TOKEN_HEADER = 'x-dsh-sqlboy-token'
 
@@ -38,6 +41,8 @@ export interface RunnerConfig {
   readonly maxStatements: number
   /** Whether result headers may be enriched from the catalog. */
   readonly columnMetadata: boolean
+  /** Whether the editor may complete table and column names from the catalog. */
+  readonly completion: boolean
   /** Connection preselected in the card, when configured. */
   readonly defaultConnectionId: string | null
   /** Database preselected in the card, when configured. */
@@ -70,6 +75,29 @@ export type ColumnsPayload =
     readonly failures: readonly string[]
   }
   | { readonly ok: false; readonly failure: SqlFailure }
+
+/** Completion catalog response. */
+export type SchemaPayload =
+  | {
+    readonly ok: true
+    /** Tables of the database, when the request asked for the listing. */
+    readonly tables: readonly TableInfo[]
+    /** Columns of the requested tables. */
+    readonly columns: readonly ColumnMeta[]
+    /** Verbatim text from each lookup that failed. */
+    readonly failures: readonly string[]
+  }
+  | { readonly ok: false; readonly failure: SqlFailure }
+
+/** Completion catalog request body. */
+export interface SchemaRequestBody {
+  /** Target connection id. */
+  readonly connectionId: string
+  /** Database to read, or null for the connection default. */
+  readonly database: string | null
+  /** Tables to describe; empty asks for the database's table listing. */
+  readonly tables: readonly string[]
+}
 
 /** Columns request body. */
 export interface ColumnsRequestBody {

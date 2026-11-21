@@ -15,11 +15,13 @@
 import type { ConnectionTarget } from '../domain/result-set.js'
 import { isDraftModified } from '../domain/sql-draft.js'
 import { pickRunSql } from '../domain/sql-selection.js'
+import { extractTableRefs } from '../domain/sql-table.js'
 import { classifySql } from '../domain/statement.js'
 import type { RunnerConfig } from '../wire.js'
 import type { ConnectionsPayload } from '../wire.js'
 import { describeColumns, executeSql, listDatabases } from './api.js'
 import type { SqlFence } from './detect.js'
+import type { SchemaCatalog } from './catalog.js'
 import { SqlEditor } from './editor.js'
 import { ResultPanel } from './grid.js'
 import type { GridCopy } from './grid.js'
@@ -38,6 +40,8 @@ export interface CardDeps {
    * @returns the connections payload.
    */
   readonly connections: () => Promise<ConnectionsPayload>
+  /** Page-scoped catalog cache the editor completes from. */
+  readonly catalog: SchemaCatalog
 }
 
 /**
@@ -110,6 +114,13 @@ export class SqlCard {
       onInput: () => { this.onDraftInput() },
       onExit: () => { this.toggleEdit() },
       onRevert: () => { this.revertDraft() },
+      onRun: () => { void this.run() },
+    }, {
+      catalog: deps.catalog,
+      target: () => ({
+        connectionId: this.connectionSelect.value,
+        database: this.databaseSelect.value.length === 0 ? null : this.databaseSelect.value,
+      }),
     })
 
     this.connectionSelect = document.createElement('select')
@@ -149,6 +160,8 @@ export class SqlCard {
     this.root.append(this.editor.element, this.bar, this.panel.element)
     this.root.addEventListener('keydown', (event) => {
       const keyboard = event as KeyboardEvent
+      // The editor's own keymap already ran this press.
+      if (keyboard.defaultPrevented) return
       if (keyboard.key !== 'Enter' || !(keyboard.metaKey || keyboard.ctrlKey)) return
       keyboard.preventDefault()
       void this.run()
@@ -199,6 +212,7 @@ export class SqlCard {
     this.catalog?.abort()
     this.catalog = null
     this.hideBlock(false)
+    this.editor.dispose()
     this.panel.dispose()
     this.root.remove()
   }
@@ -224,11 +238,28 @@ export class SqlCard {
       this.editor.text = this.draft
       this.hideBlock(true)
       this.editor.open(this.fence.label)
+      this.warmCatalog()
     }
     this.selection = null
     this.refreshRunLabel()
     this.updateEditButton()
     this.updateChip()
+  }
+
+  /**
+   * Fetch the catalog facts the completion list will want, so the first
+   * keystroke does not wait for a round trip. Failure costs nothing: the list
+   * simply offers keywords only.
+   */
+  private warmCatalog(): void {
+    const target = {
+      connectionId: this.connectionSelect.value,
+      database: this.databaseSelect.value.length === 0 ? null : this.databaseSelect.value,
+    }
+    void this.deps.catalog.tables(target)
+    for (const ref of extractTableRefs(this.effectiveSql(), 8)) {
+      void this.deps.catalog.columns(target, ref.qualified)
+    }
   }
 
   /** Throw the edits away and edit the reply's SQL again. */

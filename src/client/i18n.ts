@@ -22,7 +22,7 @@ export type CopyKey =
   | 'resetView' | 'filterSummary' | 'hiddenSummary' | 'resizeHint' | 'emptyComment'
   | 'copyColumnComment' | 'catalogFailed' | 'catalogStale'
   | 'edit' | 'showOriginal' | 'editing' | 'modified' | 'revert' | 'editHint' | 'originalHint'
-  | 'revertHint' | 'editorLabel'
+  | 'revertHint' | 'editorLabel' | 'editorHint'
 
 const ZH: Record<CopyKey, string> = {
   run: '运行',
@@ -107,6 +107,7 @@ const ZH: Record<CopyKey, string> = {
   originalHint: '切回 AI 的原文；草稿会保留，再点编辑继续改',
   revertHint: '丢掉修改，恢复成 AI 给的 SQL',
   editorLabel: 'SQL 编辑器',
+  editorHint: '⌘/Ctrl+Enter 运行 · Alt+/ 补全 · Esc 回原文',
 }
 
 const EN: Record<CopyKey, string> = {
@@ -192,6 +193,7 @@ const EN: Record<CopyKey, string> = {
   originalHint: 'Back to the original; the draft is kept for the next edit',
   revertHint: 'Discard the edits and restore the SQL from the reply',
   editorLabel: 'SQL editor',
+  editorHint: '⌘/Ctrl+Enter run · Alt+/ complete · Esc original',
 }
 
 /** Failure-code copy for codes the card itself maps to a sentence. */

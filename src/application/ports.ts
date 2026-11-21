@@ -9,6 +9,7 @@
 import type { ColumnMeta } from '../domain/column-meta.js'
 import type { ConnectionTarget, SqlFailureCode } from '../domain/result-set.js'
 import type { TableRef } from '../domain/sql-table.js'
+import type { TableInfo } from '../domain/table-meta.js'
 
 /** One tool invocation: a registered Host tool name plus lossless JSON arguments. */
 export interface ToolCallRequest {
@@ -45,6 +46,14 @@ export interface ExecuteCommand {
   readonly database: string | null
   /** Row ceiling for this run. */
   readonly maxRows: number
+}
+
+/** One table listing: which connection, which database. */
+export interface ListTablesCommand {
+  /** Target connection id. */
+  readonly connectionId: string
+  /** Database to list, or null for the connection default. */
+  readonly database: string | null
 }
 
 /** One catalog lookup: which table, on which connection. */
@@ -93,6 +102,13 @@ export interface SqlGateway {
    * @returns the parsed result rows.
    */
   execute(command: ExecuteCommand, signal: AbortSignal): Promise<GatewayResult>
+  /**
+   * List the tables of one database.
+   * @param command - connection and database to list.
+   * @param signal - caller cancellation.
+   * @returns the tables the catalog reports.
+   */
+  listTables(command: ListTablesCommand, signal: AbortSignal): Promise<TableInfo[]>
   /**
    * Describe one table's columns from the catalog.
    * @param command - table and target connection.

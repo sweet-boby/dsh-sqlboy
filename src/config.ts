@@ -21,6 +21,8 @@ export interface ResolvedConfig {
   readonly maxStatements: number
   /** Whether result headers may be enriched from the database catalog. */
   readonly columnMetadata: boolean
+  /** Whether the editor completes table and column names from the catalog. */
+  readonly completion: boolean
   /** Connection preselected in the card. */
   readonly defaultConnectionId: string | null
   /** Database preselected in the card. */
@@ -57,6 +59,7 @@ export function resolveConfig(raw: unknown): ResolvedConfig {
     readOnly: optionalBoolean(record, 'readOnly') ?? true,
     maxStatements,
     columnMetadata: optionalBoolean(record, 'columnMetadata') ?? true,
+    completion: optionalBoolean(record, 'completion') ?? true,
     defaultConnectionId: optionalString(record, 'defaultConnectionId'),
     defaultDatabase: optionalString(record, 'defaultDatabase'),
   }

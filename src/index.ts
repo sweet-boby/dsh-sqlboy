@@ -13,6 +13,7 @@
 import { randomUUID } from 'node:crypto'
 import { DescribeColumns } from './application/describe-columns.js'
 import { ExecuteSql } from './application/execute-sql.js'
+import { DescribeSchema } from './application/describe-schema.js'
 import { ListTargets } from './application/list-targets.js'
 import { resolveConfig, MAX_ROWS_CEILING } from './config.js'
 import { createToolInvoker } from './infrastructure/cordis/tool-invoker.js'
@@ -27,6 +28,9 @@ import type { RunnerConfig } from './wire.js'
  * round trips on every run.
  */
 const MAX_DESCRIBED_TABLES = 4
+
+/** Tables one completion request may describe; a join bigger than this completes without columns. */
+const MAX_COMPLETED_TABLES = 8
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'dsh-sqlboy'
@@ -72,6 +76,10 @@ export function apply(ctx: SqlBoyContext, config?: unknown): void {
     enabled: resolved.columnMetadata,
     maxTables: MAX_DESCRIBED_TABLES,
   })
+  const describeSchema = new DescribeSchema(gateway, {
+    enabled: resolved.completion,
+    maxTables: MAX_COMPLETED_TABLES,
+  })
   const runnerConfig: RunnerConfig = {
     // A fresh token per boot keeps a stale page from driving a restarted host.
     token: randomUUID(),
@@ -81,11 +89,19 @@ export function apply(ctx: SqlBoyContext, config?: unknown): void {
     maxRowsCeiling: MAX_ROWS_CEILING,
     maxStatements: resolved.maxStatements,
     columnMetadata: resolved.columnMetadata,
+    completion: resolved.completion,
     defaultConnectionId: resolved.defaultConnectionId,
     defaultDatabase: resolved.defaultDatabase,
   }
   ctx.effect(
-    () => registerRoutes({ server: ctx.webServer, executeSql, listTargets, describeColumns, config: runnerConfig }),
+    () => registerRoutes({
+      server: ctx.webServer,
+      executeSql,
+      listTargets,
+      describeColumns,
+      describeSchema,
+      config: runnerConfig,
+    }),
     'dsh-sqlboy: HTTP routes',
   )
 }

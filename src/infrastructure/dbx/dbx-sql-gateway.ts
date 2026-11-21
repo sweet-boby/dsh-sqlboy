@@ -10,11 +10,13 @@
  */
 
 import type {
-  DescribeTableCommand, ExecuteCommand, GatewayResult, SqlGateway, ToolInvoker,
+  DescribeTableCommand, ExecuteCommand, GatewayResult, ListTablesCommand, SqlGateway, ToolInvoker,
 } from '../../application/ports.js'
 import { GatewayError } from '../../application/ports.js'
 import type { ColumnMeta } from '../../domain/column-meta.js'
 import type { ConnectionTarget, ResultCell } from '../../domain/result-set.js'
+import { parseTableList } from '../../domain/table-meta.js'
+import type { TableInfo } from '../../domain/table-meta.js'
 import { columnIndex, parseToolText, type ParsedTable } from './markdown-table.js'
 
 /** Construction options for the DBX gateway. */
@@ -49,6 +51,20 @@ export class DbxSqlGateway implements SqlGateway {
     })
     if (!outcome.ok) throw new GatewayError(outcome.code, outcome.detail)
     return parseColumns(parseToolText(outcome.text), command.table.qualified)
+  }
+
+  /** @inheritdoc */
+  async listTables(command: ListTablesCommand, signal: AbortSignal): Promise<TableInfo[]> {
+    if (command.connectionId.length === 0) return []
+    const args: Record<string, unknown> = { connection_id: command.connectionId }
+    if (command.database !== null) args.database = command.database
+    const outcome = await this.options.invoker.call({
+      name: this.toolName('dbx_list_tables'),
+      arguments: args,
+      signal,
+    })
+    if (!outcome.ok) throw new GatewayError(outcome.code, outcome.detail)
+    return parseTableList(outcome.text)
   }
 
   /**

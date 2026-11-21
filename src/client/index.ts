@@ -15,6 +15,7 @@ import { SqlCard } from './card.js'
 import { CARD_SELECTOR, readFence } from './detect.js'
 import { dictionaryFor } from './i18n.js'
 import { installStyles } from './styles.js'
+import { SchemaCatalog } from './catalog.js'
 
 /** No Host services are required by the browser half. */
 export const inject: string[] = []
@@ -119,6 +120,9 @@ function mountRunner(language: string): () => void {
     }
   }
 
+  /** Catalog facts for every editor on this page; built with the first card. */
+  let catalog: SchemaCatalog | null = null
+
   /** Connections for every card on this page, fetched once. */
   const connections = async (): Promise<ConnectionsPayload> => {
     connectionsRequest ??= listConnections().catch((error: unknown) => {
@@ -163,7 +167,8 @@ function mountRunner(language: string): () => void {
     }
     const fence = readFence(card)
     if (fence === null || !card.isConnected) return
-    const instance = new SqlCard(fence, { copy, config, connections })
+    catalog ??= new SchemaCatalog(config.completion === true)
+    const instance = new SqlCard(fence, { copy, config, connections, catalog })
     cards.set(card, instance)
     fence.card.insertAdjacentElement('afterend', instance.root)
   }
@@ -237,6 +242,8 @@ function mountRunner(language: string): () => void {
     timers.clear()
     for (const instance of cards.values()) instance.dispose()
     cards.clear()
+    catalog?.dispose()
+    catalog = null
     removeStyles()
   }
 }

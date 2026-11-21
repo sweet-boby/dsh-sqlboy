@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import { test } from 'node:test'
 import { registerRoutes } from '../lib/infrastructure/http/routes.js'
 import {
-  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, TOKEN_HEADER,
+  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, SCHEMA_PATH, TOKEN_HEADER,
 } from '../lib/wire.js'
 
 const CONFIG = {
@@ -57,7 +57,14 @@ async function boot(overrides = {}) {
       return []
     },
   }
-  const dispose = registerRoutes({ server, executeSql, listTargets, describeColumns, config: CONFIG })
+  const schemaSeen = []
+  const describeSchema = overrides.describeSchema ?? {
+    async run(command) {
+      schemaSeen.push(command)
+      return { tables: [{ name: 't1', kind: 'BASE TABLE', comment: '表一' }], columns: [], failures: [] }
+    },
+  }
+  const dispose = registerRoutes({ server, executeSql, listTargets, describeColumns, describeSchema, config: CONFIG })
   const http = createServer((req, res) => {
     const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
     const handler = handlers.get(path)
@@ -72,7 +79,7 @@ async function boot(overrides = {}) {
   const { port } = http.address()
   const url = 'http://127.0.0.1:' + String(port)
   return {
-    url, seen, describeSeen, dispose,
+    url, seen, describeSeen, schemaSeen, dispose,
     async close() {
       dispose()
       await new Promise(resolve => { http.close(resolve) })
@@ -338,4 +345,30 @@ test('disposing the plugin unregisters every route', async () => {
   const after = await fetch(app.url + CONFIG_PATH)
   assert.equal(after.status, 404)
   await app.close()
+})
+
+test('the schema route lists tables for an empty table list', async () => {
+  const app = await boot()
+  try {
+    const response = await post(app.url + SCHEMA_PATH, { connectionId: 'c1', database: 'genesis', tables: [] }, { [TOKEN_HEADER]: 'tok' })
+    assert.equal(response.status, 200)
+    const payload = await response.json()
+    assert.deepEqual(payload.tables, [{ name: 't1', kind: 'BASE TABLE', comment: '表一' }])
+    assert.deepEqual(app.schemaSeen, [{ connectionId: 'c1', database: 'genesis', tables: [] }])
+  } finally {
+    await app.close()
+  }
+})
+
+test('the schema route rejects a missing token and a malformed table list', async () => {
+  const app = await boot()
+  try {
+    const denied = await post(app.url + SCHEMA_PATH, { connectionId: 'c1', database: null, tables: [] })
+    assert.equal(denied.status, 403)
+    const bad = await post(app.url + SCHEMA_PATH, { connectionId: 'c1', database: null, tables: [1] }, { [TOKEN_HEADER]: 'tok' })
+    assert.equal(bad.status, 400)
+    assert.equal(app.schemaSeen.length, 0)
+  } finally {
+    await app.close()
+  }
 })
