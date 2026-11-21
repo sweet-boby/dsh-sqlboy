@@ -20,6 +20,7 @@
 import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
+import { formatCellJson, highlightCellJson } from './cell-json.js'
 import { ResultToolbar } from './result-view.js'
 import { fitColumnWidth, isNumericType, looksNumeric } from '../domain/column-fit.js'
 import type { ColumnMeta } from '../domain/column-meta.js'
@@ -592,6 +593,7 @@ export class ResultPanel {
    */
   private openCell(anchor: HTMLElement, column: string, text: string, isNull: boolean): void {
     const d = this.copy.dictionary
+    const formatted = isNull ? null : formatCellJson(text, this.metaFor(column)?.type)
     const pane = document.createElement('div')
     pane.className = 'dsb-detail'
     const header = document.createElement('header')
@@ -614,7 +616,24 @@ export class ResultPanel {
     const value = document.createElement('div')
     value.className = 'dsb-detail-value'
     if (isNull) value.dataset.null = 'true'
-    value.textContent = isNull ? 'NULL' : text
+    if (formatted === null) value.textContent = isNull ? 'NULL' : text
+    else value.append(highlightCellJson(formatted, value.ownerDocument))
+    if (formatted !== null) {
+      const toggle = document.createElement('button')
+      toggle.type = 'button'
+      toggle.className = 'dsb-action'
+      toggle.textContent = d.cellJsonFormatted
+      toggle.setAttribute('aria-pressed', 'true')
+      toggle.addEventListener('click', () => {
+        const showFormatted = toggle.getAttribute('aria-pressed') !== 'true'
+        toggle.setAttribute('aria-pressed', String(showFormatted))
+        if (showFormatted) value.replaceChildren(highlightCellJson(formatted, value.ownerDocument))
+        else value.textContent = text
+        value.scrollTop = 0
+        this.popover.reposition(anchor)
+      })
+      actions.prepend(toggle)
+    }
     pane.append(header, value)
     this.popover.open(pane, anchor, { className: 'dsb-pop-detail' })
   }

@@ -12,7 +12,7 @@ export type CopyKey =
   | 'noConnections' | 'readOnly' | 'writable' | 'rows' | 'affected' | 'elapsed' | 'truncated'
   | 'serverMessages' | 'emptyResult' | 'error' | 'copy' | 'copied' | 'copyTsv' | 'copyJson'
   | 'copyMarkdown' | 'copyInsert' | 'table' | 'json' | 'raw' | 'notRun' | 'runHint' | 'close'
-  | 'cellDetail' | 'statements' | 'toolUnavailable' | 'readOnlyBlocked' | 'emptySql'
+  | 'cellDetail' | 'cellJsonFormatted' | 'statements' | 'toolUnavailable' | 'readOnlyBlocked' | 'emptySql'
   | 'tooManyStatements' | 'cancelled' | 'gatewayError' | 'unauthorized' | 'statementLimit'
   | 'needsDatabase' | 'unknownTable' | 'raggedRows' | 'truncatedCells'
   | 'runStatement' | 'ambiguousSelection' | 'selection' | 'multiStatementHint' | 'columnInfo' | 'columnMenuTitle' | 'columnName'
@@ -71,6 +71,7 @@ const ZH: Record<CopyKey, string> = {
   runHint: '⌘/Ctrl + Enter；只选中一条 SQL 的一部分即可运行整条',
   close: '关闭',
   cellDetail: '单元格内容',
+  cellJsonFormatted: '格式化 JSON',
   statements: '条语句',
   toolUnavailable: 'DBX MCP 工具不可用',
   readOnlyBlocked: '只读模式只放行 SELECT 类语句',
@@ -183,6 +184,7 @@ const EN: Record<CopyKey, string> = {
   runHint: '⌘/Ctrl + Enter; select part of one SQL statement to run it',
   close: 'Close',
   cellDetail: 'Cell content',
+  cellJsonFormatted: 'Format JSON',
   statements: 'statements',
   toolUnavailable: 'DBX MCP tool unavailable',
   readOnlyBlocked: 'Read-only mode runs SELECT-style statements only',

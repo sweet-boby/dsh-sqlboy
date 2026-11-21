@@ -18,9 +18,6 @@ export interface PopoverOptions {
   readonly dismissOnPointer?: boolean
 }
 
-/** Widest a popover may grow, in pixels. */
-const MAX_WIDTH = 360
-
 /** A single dismissible surface. */
 export class Popover {
   private surface: HTMLElement | null = null
@@ -46,6 +43,11 @@ export class Popover {
     place(surface, anchor, options.align ?? 'left')
     this.surface = surface
     this.detach = listen(surface, () => { this.close() }, options.dismissOnPointer ?? true)
+  }
+
+  /** Fit the open surface again after its content changes. */
+  reposition(anchor: HTMLElement): void {
+    if (this.surface !== null) place(this.surface, anchor, 'left')
   }
 
   /** Remove the surface. */
@@ -74,7 +76,10 @@ function listen(surface: HTMLElement, close: () => void, dismissOnPointer: boole
     if (keyboard.key !== 'Escape') return
     close()
   }
-  const onScroll = (): void => { close() }
+  const onScroll = (event: Event): void => {
+    if (event.target instanceof Node && surface.contains(event.target)) return
+    close()
+  }
   // The press that opens the surface must not also dismiss it, so the listener
   // is attached after the current event loop turn.
   const timer = window.setTimeout(() => {
@@ -95,9 +100,16 @@ function listen(surface: HTMLElement, close: () => void, dismissOnPointer: boole
 /** Position a fixed surface under its anchor, kept inside the viewport. */
 function place(surface: HTMLElement, anchor: HTMLElement, align: 'left' | 'right'): void {
   const rect = anchor.getBoundingClientRect()
-  const width = Math.min(surface.offsetWidth, MAX_WIDTH)
+  const margin = 8
+  const gap = 6
+  const width = surface.offsetWidth
+  const height = surface.offsetHeight
   const left = align === 'right' ? rect.right - width : rect.left
-  const maxLeft = Math.max(8, window.innerWidth - width - 8)
-  surface.style.left = String(Math.max(8, Math.min(left, maxLeft))) + 'px'
-  surface.style.top = String(Math.min(rect.bottom + 6, window.innerHeight - 160)) + 'px'
+  const maxLeft = Math.max(margin, window.innerWidth - width - margin)
+  const maxTop = Math.max(margin, window.innerHeight - height - margin)
+  const below = rect.bottom + gap
+  const above = rect.top - height - gap
+  const top = below <= maxTop || above < margin ? below : above
+  surface.style.left = String(Math.max(margin, Math.min(left, maxLeft))) + 'px'
+  surface.style.top = String(Math.max(margin, Math.min(top, maxTop))) + 'px'
 }
