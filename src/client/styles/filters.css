@@ -1,0 +1,810 @@
+/**
+ * DBX-inspired filtering surfaces:
+ * 1. Top filter bar, quick search, filter builder button, active filter chips,
+ *    server pushdown, and pager.
+ * 2. Focused Column Value Filter Popover (.dsb-pop-vf / .dsb-vf*).
+ * 3. Multi-Rule Filter Builder Popover (.dsb-pop-fb / .dsb-fb*).
+ * 4. Vertical Column & Cell Context Menus (.dsb-pop-ctx / .dsb-ctx-* / .dsb-col-ctx-*).
+ * 5. Columns Visibility Picker (.dsb-cols-picker / .dsb-distinct-*).
+ */
+/* =========================================================================
+   * 1. Top Filter Bar & Active Filter Chips
+   * ========================================================================= */
+  .dsb-filter-bar {
+    @apply dsb:flex dsb:items-center dsb:flex-wrap dsb:px-3 dsb:py-2;
+    gap: 6px 8px;
+    border-bottom: 1px solid var(--dsb-divider);
+    background: var(--dsb-surface-subtle);
+  }
+
+  .dsb-filter-bar[hidden] {
+    @apply dsb:hidden;
+  }
+
+  .dsb-input {
+    @apply dsb:flex-1 dsb:min-w-0 dsb:px-2.5 dsb:rounded-lg dsb:transition-all dsb:duration-150;
+    height: 28px;
+    border: 1px solid var(--dsb-border);
+    background: var(--dsb-base);
+    color: var(--dsb-text);
+    font-size: 12px;
+    outline: none;
+  }
+
+  .dsb-input::placeholder {
+    color: var(--dsb-dim);
+  }
+
+  .dsb-input:focus {
+    border-color: var(--dsb-filter-accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsb-filter-accent) 16%, transparent);
+  }
+
+  .dsb-quick-search {
+    flex: 0 1 216px;
+    min-width: 140px;
+    height: 28px;
+    box-shadow: var(--dsb-elev-sm);
+  }
+
+  .dsb-filter-chips {
+    @apply dsb:flex dsb:items-center dsb:flex-wrap dsb:flex-1 dsb:min-w-0;
+    gap: 6px;
+  }
+
+  .dsb-filter-btn {
+    @apply dsb:inline-flex dsb:items-center dsb:gap-1.5 dsb:px-2.5 dsb:font-medium;
+    height: 28px;
+    border: 1px solid var(--dsb-border);
+    background: var(--dsb-base);
+    color: var(--dsb-text);
+    font-size: 12px;
+    box-shadow: var(--dsb-elev-sm);
+  }
+
+  .dsb-filter-btn[data-active="true"] {
+    border-color: var(--dsb-filter-border);
+    background: var(--dsb-filter-soft);
+    color: var(--dsb-filter-accent);
+  }
+
+  @media (hover: hover) {
+    .dsb-filter-btn:hover {
+      border-color: var(--dsb-border-strong);
+      background: var(--dsb-surface-subtle);
+    }
+
+    .dsb-filter-btn[data-active="true"]:hover {
+      border-color: var(--dsb-filter-accent);
+      background: color-mix(in srgb, var(--dsb-filter-accent) 14%, var(--dsb-base));
+    }
+  }
+
+  .dsb-filter-btn-icon {
+    @apply dsb:inline-flex dsb:items-center dsb:justify-center dsb:flex-none;
+    opacity: 0.85;
+  }
+
+  .dsb-filter-badge {
+    @apply dsb:inline-flex dsb:items-center dsb:justify-center dsb:rounded-full dsb:font-semibold;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 5px;
+    background: var(--dsb-filter-accent);
+    color: #ffffff;
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .dsb-filter-chip {
+    @apply dsb:inline-flex dsb:items-center dsb:gap-1 dsb:rounded-full dsb:transition-colors;
+    max-width: 268px;
+    height: 25px;
+    padding: 0 4px 0 9px;
+    border: 1px solid var(--dsb-border);
+    background: var(--dsb-base);
+    color: var(--dsb-text);
+    font-size: 11.5px;
+    box-shadow: var(--dsb-elev-sm);
+  }
+
+  .dsb-filter-chip-value {
+    border-color: var(--dsb-filter-border);
+    background: var(--dsb-filter-soft);
+    color: color-mix(in srgb, var(--dsb-filter-accent) 88%, var(--dsb-text));
+  }
+
+  .dsb-filter-chip[data-disabled="true"] {
+    @apply dsb:opacity-55;
+    border-style: dashed;
+  }
+
+  .dsb-chip-main,
+  .dsb-chip-text {
+    @apply dsb:truncate dsb:border-0 dsb:bg-transparent dsb:p-0 dsb:text-left;
+    color: inherit;
+    font: inherit;
+  }
+
+  .dsb-chip-main {
+    @apply dsb:cursor-pointer;
+  }
+
+  .dsb-chip-text {
+    @apply dsb:cursor-default;
+  }
+
+  @media (hover: hover) {
+    .dsb-chip-main:hover {
+      color: var(--dsb-filter-accent);
+    }
+  }
+
+  .dsb-chip-remove {
+    @apply dsb:inline-grid dsb:place-items-center dsb:border-0 dsb:rounded-full dsb:bg-transparent dsb:p-0 dsb:cursor-pointer dsb:flex-none dsb:transition-colors;
+    width: 17px;
+    height: 17px;
+    color: var(--dsb-secondary);
+    font-size: 13px;
+    line-height: 1;
+  }
+
+  @media (hover: hover) {
+    .dsb-chip-remove:hover {
+      background: color-mix(in srgb, var(--dsb-danger) 14%, transparent);
+      color: var(--dsb-danger);
+    }
+  }
+
+  .dsb-filter-logic {
+    @apply dsb:rounded-full dsb:font-semibold dsb:cursor-pointer dsb:transition-colors;
+    height: 25px;
+    padding: 0 9px;
+    border: 1px solid var(--dsb-filter-border);
+    background: var(--dsb-base);
+    color: var(--dsb-filter-accent);
+    font-size: 10.5px;
+    letter-spacing: 0.03em;
+  }
+
+  @media (hover: hover) {
+    .dsb-filter-logic:hover {
+      background: var(--dsb-filter-soft);
+    }
+  }
+
+  .dsb-link-btn {
+    @apply dsb:border-0 dsb:bg-transparent dsb:px-1.5 dsb:py-0.5 dsb:rounded dsb:cursor-pointer dsb:transition-colors;
+    color: var(--dsb-filter-accent);
+    font: 11.5px/1.4 var(--dsw-font-family, system-ui);
+    font-weight: 500;
+  }
+
+  @media (hover: hover) {
+    .dsb-link-btn:hover {
+      background: var(--dsb-filter-soft);
+    }
+  }
+
+  .dsb-filter-meta {
+    @apply dsb:flex dsb:items-center dsb:gap-2 dsb:ms-auto dsb:flex-wrap;
+  }
+
+  .dsb-filter-count {
+    color: var(--dsb-secondary);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    @apply dsb:whitespace-nowrap;
+  }
+
+  .dsb-pushdown-btn {
+    height: 25px;
+    font-size: 11.5px;
+    border-color: var(--dsb-filter-border);
+    background: var(--dsb-filter-soft);
+    color: var(--dsb-filter-accent);
+    @apply dsb:font-medium;
+  }
+
+  .dsb-pager {
+    @apply dsb:inline-flex dsb:items-center dsb:gap-1;
+  }
+
+  .dsb-pager-btn {
+    height: 25px;
+    font-size: 11px;
+    border-color: var(--dsb-border);
+    background: var(--dsb-base);
+  }
+
+  .dsb-copy-mini {
+    height: 22px;
+    padding: 0 7px;
+    font-size: 10.5px;
+    @apply dsb:flex-none;
+    border-color: var(--dsb-divider);
+  }
+
+  /* =========================================================================
+   * 2. DBX Column Value Filter Popover (.dsb-pop-vf / .dsb-vf*)
+   * ========================================================================= */
+  .dsb-pop-vf {
+    @apply dsb:p-0 dsb:overflow-hidden;
+    width: min(344px, calc(100vw - 16px));
+    max-width: min(380px, calc(100vw - 16px));
+  }
+
+  .dsb-vf {
+    @apply dsb:flex dsb:flex-col;
+    max-height: min(452px, calc(100dvh - 24px));
+    background: var(--dsb-overlay);
+  }
+
+  .dsb-vf-head {
+    @apply dsb:flex dsb:items-center dsb:justify-between dsb:gap-2 dsb:px-3.5 dsb:py-2.5;
+    border-bottom: 1px solid var(--dsb-divider);
+    background: var(--dsb-surface-subtle);
+  }
+
+  .dsb-vf-title {
+    @apply dsb:font-semibold dsb:truncate;
+    font-family: var(--dsb-mono);
+    font-size: 12.5px;
+    color: var(--dsb-text);
+  }
+
+  .dsb-vf-summary {
+    @apply dsb:flex-none dsb:rounded-full dsb:font-medium;
+    padding: 2px 8px;
+    background: var(--dsb-filter-soft);
+    border: 1px solid var(--dsb-filter-border);
+    color: var(--dsb-filter-accent);
+    font-size: 10.5px;
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .dsb-vf-search-row {
+    @apply dsb:flex dsb:items-center dsb:gap-1.5 dsb:px-3 dsb:py-2.5;
+  }
+
+  .dsb-vf-search-box {
+    @apply dsb:flex-1 dsb:min-w-0 dsb:flex dsb:items-center dsb:gap-1.5 dsb:px-2.5 dsb:rounded-lg dsb:transition-all dsb:duration-150;
+    height: 30px;
+    border: 1px solid var(--dsb-border);
+    background: var(--dsb-base);
+    box-shadow: var(--dsb-elev-sm);
+  }
+
+  .dsb-vf-search-box:focus-within {
+    border-color: var(--dsb-filter-accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsb-filter-accent) 18%, transparent);
+  }
+
+  .dsb-vf-search-icon {
+    @apply dsb:inline-flex dsb:items-center dsb:justify-center dsb:flex-none;
+    color: var(--dsb-dim);
+  }
+
+  .dsb-vf-search-input {
+    @apply dsb:flex-1 dsb:min-w-0 dsb:h-full dsb:border-0 dsb:bg-transparent dsb:outline-none;
+    color: var(--dsb-text);
+    font-size: 12px;
+  }
+
+  .dsb-vf-search-input::placeholder {
+    color: var(--dsb-dim);
+  }
+
+  .dsb-vf-search-clear {
+    @apply dsb:inline-grid dsb:place-items-center dsb:p-0 dsb:border-0 dsb:rounded-full dsb:bg-transparent dsb:cursor-pointer dsb:flex-none dsb:transition-colors;
+    width: 18px;
+    height: 18px;
+    color: var(--dsb-dim);
+    font-size: 14px;
+    line-height: 1;
+  }
+
+  .dsb-vf-search-clear[hidden] {
+    @apply dsb:hidden;
+  }
+
+  @media (hover: hover) {
+    .dsb-vf-search-clear:hover {
+      background: var(--dsb-tint-strong);
+      color: var(--dsb-text);
+    }
+  }
+
+  .dsb-vf-pill {
+    @apply dsb:flex-none dsb:inline-flex dsb:items-center dsb:justify-center dsb:px-2 dsb:rounded-lg dsb:cursor-pointer dsb:transition-all dsb:duration-150;
+    height: 30px;
+    border: 1px solid var(--dsb-border);
+    background: var(--dsb-base);
+    color: var(--dsb-secondary);
+    font-family: var(--dsb-mono);
+    font-size: 11px;
+    font-weight: 500;
+    box-shadow: var(--dsb-elev-sm);
+  }
+
+  @media (hover: hover) {
+    .dsb-vf-pill:hover {
+      border-color: var(--dsb-border-strong);
+      background: var(--dsb-surface-subtle);
+      color: var(--dsb-text);
+    }
+  }
+
+  .dsb-vf-pill[data-active="true"] {
+    border-color: var(--dsb-filter-accent);
+    background: var(--dsb-filter-soft);
+    color: var(--dsb-filter-accent);
+    font-weight: 600;
+  }
+
+  /* Sortable 3-column header: [checkbox] [值 ↑] [数量 ↕] */
+  .dsb-vf-cols {
+    @apply dsb:grid dsb:items-center dsb:gap-2 dsb:px-3.5 dsb:py-1.5;
+    grid-template-columns: 18px minmax(0, 1fr) auto;
+    border-top: 1px solid var(--dsb-divider);
+    border-bottom: 1px solid var(--dsb-divider);
+    background: var(--dsb-surface);
+  }
+
+  .dsb-vf-cb {
+    @apply dsb:m-0 dsb:cursor-pointer dsb:flex-none;
+    width: 14px;
+    height: 14px;
+    accent-color: var(--dsb-filter-accent);
+  }
+
+  .dsb-vf-col-btn {
+    @apply dsb:inline-flex dsb:items-center dsb:gap-1 dsb:border-0 dsb:bg-transparent dsb:rounded dsb:cursor-pointer dsb:transition-colors;
+    padding: 2px 5px;
+    margin: 0 -5px;
+    color: var(--dsb-secondary);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.3;
+  }
+
+  .dsb-vf-col-val {
+    @apply dsb:justify-self-start dsb:text-left;
+  }
+
+  .dsb-vf-col-cnt {
+    @apply dsb:justify-self-end dsb:text-right;
+  }
+
+  .dsb-vf-col-btn[data-active="true"] {
+    color: var(--dsb-filter-accent);
+    font-weight: 600;
+  }
+
+  @media (hover: hover) {
+    .dsb-vf-col-btn:hover {
+      background: var(--dsb-tint);
+      color: var(--dsb-text);
+    }
+
+    .dsb-vf-col-btn[data-active="true"]:hover {
+      color: var(--dsb-filter-accent);
+    }
+  }
+
+  /* Scrollable value rows */
+  .dsb-vf-list {
+    @apply dsb:flex-1 dsb:min-h-0 dsb:overflow-auto dsb:py-1.5 dsb:px-1.5;
+    max-height: 244px;
+    overscroll-behavior: contain;
+  }
+
+  .dsb-vf-item {
+    @apply dsb:grid dsb:items-center dsb:gap-2 dsb:px-2 dsb:py-1.5 dsb:rounded-md dsb:cursor-pointer dsb:transition-colors dsb:duration-100;
+    grid-template-columns: 18px minmax(0, 1fr) auto;
+  }
+
+  @media (hover: hover) {
+    .dsb-vf-item:hover {
+      background: var(--dsb-tint);
+    }
+  }
+
+  .dsb-vf-item[data-zero="true"] {
+    @apply dsb:opacity-50;
+  }
+
+  .dsb-vf-label {
+    @apply dsb:min-w-0 dsb:truncate;
+    font-family: var(--dsb-mono);
+    font-size: 12px;
+    line-height: 1.35;
+    color: var(--dsb-text);
+  }
+
+  .dsb-vf-label.dsb-null {
+    color: var(--dsb-dim);
+    @apply dsb:italic;
+  }
+
+  .dsb-vf-count {
+    @apply dsb:flex-none dsb:rounded-full dsb:text-center;
+    min-width: 24px;
+    padding: 1px 7px;
+    background: var(--dsb-surface);
+    color: var(--dsb-secondary);
+    font-size: 10.5px;
+    font-weight: 500;
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .dsb-vf-empty {
+    @apply dsb:py-7 dsb:px-3 dsb:text-center;
+    color: var(--dsb-dim);
+    font-size: 12px;
+  }
+
+  /* Footer & shared popover action buttons */
+  .dsb-vf-footer {
+    @apply dsb:flex dsb:items-center dsb:justify-between dsb:gap-2 dsb:px-3.5 dsb:py-2.5;
+    border-top: 1px solid var(--dsb-divider);
+    background: var(--dsb-surface-subtle);
+  }
+
+  .dsb-vf-footer-right {
+    @apply dsb:inline-flex dsb:items-center dsb:gap-1.5;
+  }
+
+  .dsb-vf-btn {
+    @apply dsb:inline-flex dsb:items-center dsb:justify-center dsb:px-3 dsb:font-medium dsb:cursor-pointer dsb:whitespace-nowrap dsb:transition-all dsb:duration-150;
+    height: 28px;
+    border-radius: var(--dsb-control-radius);
+    font-size: 12px;
+    line-height: 1;
+    border: 1px solid transparent;
+  }
+
+  .dsb-vf-btn:disabled {
+    @apply dsb:opacity-40 dsb:cursor-default;
+  }
+
+  .dsb-vf-btn-ghost {
+    @apply dsb:bg-transparent dsb:px-2;
+    color: var(--dsb-secondary);
+  }
+
+  @media (hover: hover) {
+    .dsb-vf-btn-ghost:hover:not(:disabled) {
+      background: var(--dsb-tint);
+      color: var(--dsb-text);
+    }
+  }
+
+  .dsb-vf-btn-secondary {
+    background: var(--dsb-base);
+    border-color: var(--dsb-border);
+    color: var(--dsb-text);
+    box-shadow: var(--dsb-elev-sm);
+  }
+
+  @media (hover: hover) {
+    .dsb-vf-btn-secondary:hover:not(:disabled) {
+      border-color: var(--dsb-border-strong);
+      background: var(--dsb-surface-subtle);
+    }
+  }
+
+  .dsb-vf-btn-primary {
+    background: var(--dsb-filter-accent);
+    color: #ffffff;
+    box-shadow: 0 1px 2px rgba(37, 99, 235, 0.25);
+  }
+
+  @media (hover: hover) {
+    .dsb-vf-btn-primary:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--dsb-filter-accent) 88%, #000);
+    }
+  }
+
+  /* =========================================================================
+   * 3. Multi-Rule Filter Builder Popover (.dsb-pop-fb / .dsb-fb*)
+   * ========================================================================= */
+  .dsb-pop-fb {
+    @apply dsb:p-0 dsb:overflow-hidden;
+    width: min(636px, calc(100vw - 16px));
+    max-width: min(680px, calc(100vw - 16px));
+  }
+
+  .dsb-fb {
+    @apply dsb:flex dsb:flex-col;
+    max-height: min(490px, calc(100dvh - 24px));
+    background: var(--dsb-overlay);
+  }
+
+  .dsb-fb-head {
+    @apply dsb:flex dsb:items-center dsb:justify-between dsb:gap-3 dsb:px-4 dsb:py-2.5;
+    border-bottom: 1px solid var(--dsb-divider);
+    background: var(--dsb-surface-subtle);
+  }
+
+  .dsb-fb-title {
+    font-size: 13px;
+    @apply dsb:font-semibold;
+    color: var(--dsb-text);
+  }
+
+  .dsb-fb-logic {
+    @apply dsb:inline-flex dsb:p-0.5 dsb:gap-0.5;
+    border-radius: var(--dsb-control-radius);
+    background: var(--dsb-surface);
+    border: 1px solid var(--dsb-divider);
+  }
+
+  .dsb-fb-logic-btn {
+    @apply dsb:border-0 dsb:bg-transparent dsb:px-2.5 dsb:font-semibold dsb:cursor-pointer dsb:transition-all;
+    height: 22px;
+    border-radius: 6px;
+    color: var(--dsb-secondary);
+    font-size: 11px;
+    line-height: 1;
+  }
+
+  .dsb-fb-logic-btn[aria-pressed="true"] {
+    background: var(--dsb-base);
+    color: var(--dsb-filter-accent);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 0 0 1px var(--dsb-divider);
+  }
+
+  .dsb-fb-local {
+    @apply dsb:mx-4 dsb:mt-3 dsb:px-3 dsb:py-2.5 dsb:rounded-lg;
+    border: 1px solid var(--dsb-filter-border);
+    background: var(--dsb-filter-soft);
+  }
+
+  .dsb-fb-local[hidden] {
+    @apply dsb:hidden;
+  }
+
+  .dsb-fb-local-head {
+    @apply dsb:flex dsb:items-center dsb:justify-between dsb:gap-2 dsb:mb-2;
+  }
+
+  .dsb-fb-local-title {
+    font-size: 11px;
+    @apply dsb:font-semibold;
+    color: var(--dsb-filter-accent);
+  }
+
+  .dsb-fb-local-chips {
+    @apply dsb:flex dsb:flex-wrap dsb:gap-1.5;
+  }
+
+  .dsb-fb-rules {
+    @apply dsb:flex-1 dsb:min-h-0 dsb:overflow-auto dsb:flex dsb:flex-col dsb:gap-2 dsb:px-4 dsb:py-3;
+  }
+
+  .dsb-fb-row {
+    @apply dsb:flex dsb:items-center dsb:gap-2 dsb:min-w-0;
+  }
+
+  .dsb-fb-row[data-disabled="true"] {
+    @apply dsb:opacity-50;
+  }
+
+  .dsb-fb-select,
+  .dsb-fb-input {
+    @apply dsb:px-2.5 dsb:transition-all dsb:duration-150;
+    height: 30px;
+    border: 1px solid var(--dsb-border);
+    border-radius: var(--dsb-control-radius);
+    background: var(--dsb-base);
+    color: var(--dsb-text);
+    font-size: 12px;
+    box-shadow: var(--dsb-elev-sm);
+    outline: none;
+  }
+
+  .dsb-fb-select:focus-visible,
+  .dsb-fb-input:focus-visible,
+  .dsb-fb-input:focus {
+    border-color: var(--dsb-filter-accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsb-filter-accent) 18%, transparent);
+  }
+
+  .dsb-fb-col {
+    flex: 0 1 160px;
+    min-width: 112px;
+    @apply dsb:cursor-pointer;
+  }
+
+  .dsb-fb-op {
+    flex: 0 0 116px;
+    @apply dsb:cursor-pointer;
+  }
+
+  .dsb-fb-val-wrap {
+    flex: 1 1 180px;
+    min-width: 110px;
+    @apply dsb:flex dsb:items-center dsb:gap-1.5;
+  }
+
+  .dsb-fb-val-wrap[hidden] {
+    @apply dsb:hidden;
+  }
+
+  .dsb-fb-input {
+    @apply dsb:flex-1 dsb:min-w-0 dsb:w-full;
+  }
+
+  .dsb-fb-input[hidden] {
+    @apply dsb:hidden;
+  }
+
+  .dsb-fb-range-sep {
+    color: var(--dsb-dim);
+    @apply dsb:flex-none;
+  }
+
+  .dsb-fb-range-sep[hidden] {
+    @apply dsb:hidden;
+  }
+
+  .dsb-fb-remove {
+    @apply dsb:inline-grid dsb:place-items-center dsb:flex-none dsb:border-0 dsb:rounded-md dsb:bg-transparent dsb:cursor-pointer dsb:transition-colors;
+    width: 26px;
+    height: 26px;
+    color: var(--dsb-dim);
+    font-size: 15px;
+    line-height: 1;
+  }
+
+  @media (hover: hover) {
+    .dsb-fb-remove:hover {
+      background: color-mix(in srgb, var(--dsb-danger) 12%, transparent);
+      color: var(--dsb-danger);
+    }
+  }
+
+  .dsb-fb-footer {
+    @apply dsb:flex dsb:items-center dsb:justify-between dsb:gap-2 dsb:px-4 dsb:py-2.5;
+    border-top: 1px solid var(--dsb-divider);
+    background: var(--dsb-surface-subtle);
+  }
+
+  .dsb-fb-footer-left,
+  .dsb-fb-footer-right {
+    @apply dsb:inline-flex dsb:items-center dsb:gap-1.5;
+  }
+
+  /* =========================================================================
+   * 4. Vertical Column & Cell Context Menu (.dsb-pop-ctx / .dsb-col-ctx*)
+   * ========================================================================= */
+  .dsb-pop-ctx {
+    @apply dsb:p-1.5;
+    min-width: 216px;
+    max-width: 292px;
+  }
+
+  .dsb-ctx-menu {
+    @apply dsb:flex dsb:flex-col dsb:gap-0.5;
+  }
+
+  .dsb-col-ctx-head {
+    @apply dsb:flex dsb:flex-col dsb:gap-0.5 dsb:px-2.5 dsb:py-2 dsb:rounded-lg;
+    background: var(--dsb-surface-subtle);
+  }
+
+  .dsb-col-ctx-name-row {
+    @apply dsb:flex dsb:items-center dsb:gap-1.5 dsb:min-w-0;
+  }
+
+  .dsb-col-ctx-name {
+    font-family: var(--dsb-mono);
+    font-size: 12px;
+    @apply dsb:font-semibold;
+    color: var(--dsb-text);
+    overflow-wrap: anywhere;
+  }
+
+  .dsb-col-ctx-sub {
+    font-size: 10.5px;
+    color: var(--dsb-secondary);
+    overflow-wrap: anywhere;
+  }
+
+  .dsb-col-ctx-comment {
+    font-size: 10.5px;
+    color: var(--dsb-dim);
+    @apply dsb:italic;
+    overflow-wrap: anywhere;
+  }
+
+  .dsb-ctx-item {
+    @apply dsb:block dsb:w-full dsb:text-start dsb:px-2.5 dsb:border-0 dsb:rounded-md dsb:bg-transparent dsb:cursor-pointer dsb:transition-colors dsb:duration-100;
+    padding-block: 5px;
+    color: var(--dsb-text);
+    font-size: 12px;
+    line-height: 1.35;
+  }
+
+  .dsb-ctx-item[data-active="true"] {
+    color: var(--dsb-filter-accent);
+    background: var(--dsb-filter-soft);
+    @apply dsb:font-medium;
+  }
+
+  @media (hover: hover) {
+    .dsb-ctx-item:hover {
+      background: var(--dsb-tint-strong);
+    }
+
+    .dsb-ctx-item[data-active="true"]:hover {
+      background: color-mix(in srgb, var(--dsb-filter-accent) 16%, var(--dsb-base));
+    }
+  }
+
+  .dsb-ctx-sep {
+    @apply dsb:my-1 dsb:mx-1.5;
+    height: 1px;
+    background: var(--dsb-divider);
+  }
+
+  /* =========================================================================
+   * 5. Columns Visibility Picker (.dsb-cols-picker / .dsb-distinct-*)
+   * ========================================================================= */
+  .dsb-menu {
+    @apply dsb:p-2.5;
+  }
+
+  .dsb-cols-picker {
+    @apply dsb:flex dsb:flex-col dsb:gap-2;
+    min-width: 260px;
+  }
+
+  .dsb-distinct-head {
+    @apply dsb:flex dsb:items-center dsb:justify-between dsb:gap-2 dsb:font-semibold;
+    color: var(--dsb-text);
+    font-size: 12px;
+  }
+
+  .dsb-distinct-controls {
+    @apply dsb:inline-flex dsb:gap-1;
+  }
+
+  .dsb-distinct-list {
+    @apply dsb:overflow-auto dsb:flex dsb:flex-col dsb:gap-0.5 dsb:py-0.5;
+    max-height: 220px;
+  }
+
+  .dsb-distinct-item {
+    @apply dsb:flex dsb:items-center dsb:gap-2 dsb:px-2 dsb:py-1 dsb:rounded-md dsb:cursor-pointer dsb:min-w-0 dsb:transition-colors;
+  }
+
+  @media (hover: hover) {
+    .dsb-distinct-item:hover {
+      background: var(--dsb-tint);
+    }
+  }
+
+  .dsb-distinct-item input[type="checkbox"] {
+    width: 14px;
+    height: 14px;
+    accent-color: var(--dsb-filter-accent);
+    @apply dsb:cursor-pointer dsb:flex-none;
+  }
+
+  .dsb-distinct-label {
+    @apply dsb:flex-1 dsb:min-w-0 dsb:truncate;
+    font-family: var(--dsb-mono);
+    font-size: 12px;
+  }
+
+  .dsb-col-picker-item {
+    @apply dsb:flex dsb:items-center dsb:gap-1.5 dsb:justify-between;
+  }
+
+  .dsb-col-picker-item .dsb-distinct-item {
+    @apply dsb:flex-1;
+  }

@@ -17,14 +17,17 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import { CardView } from './card-view.js'
+import type { CardBannerError } from './card-view.js'
 import type { ConnectionTarget } from '../domain/result-set.js'
 import { isDraftModified } from '../domain/sql-draft.js'
+import { buildPushdownSql } from '../domain/sql-pushdown.js'
+import type { PushdownSpec } from '../domain/sql-pushdown.js'
 import { statementForSelection, statementRanges } from '../domain/statement-ranges.js'
 import { extractTableRefs } from '../domain/sql-table.js'
 import { classifySql } from '../domain/statement.js'
 import type { RunnerConfig } from '../wire.js'
 import type { ConnectionsPayload } from '../wire.js'
-import { describeColumns, executeSql, listDatabases } from './api.js'
+import { describeColumns, executeSql, listDatabases, openInDbx } from './api.js'
 import type { SqlFence } from './detect.js'
 import type { SchemaCatalog } from './catalog.js'
 import { SqlEditor } from './editor.js'
@@ -43,12 +46,18 @@ export interface CardDeps {
   readonly config: RunnerConfig
   /**
    * Connections, cached per page by the mount.
+   * @param force - bypass cache and re-fetch from the Host.
    * @returns the connections payload.
    */
-  readonly connections: () => Promise<ConnectionsPayload>
+  readonly connections: (force?: boolean) => Promise<ConnectionsPayload>
+  /** Force-refresh connections across all cards on the page. */
+  readonly refreshConnections?: () => Promise<ConnectionsPayload>
   /** Page-scoped catalog cache the editor completes from. */
   readonly catalog: SchemaCatalog
 }
+
+/** Standard selectable row limits offered on the card toolbar. */
+const BASE_ROW_LIMITS = [100, 500, 1000] as const
 
 /**
  * localStorage, or undefined when the browser refuses to expose it.
@@ -78,6 +87,13 @@ export class SqlCard {
   private databases: readonly string[] = []
   private loadingTargets = true
   private loadingDatabases = false
+  private connectionError: CardBannerError | null = null
+  private databaseError: string | null = null
+  private maxRows: number
+  private readonly rowLimitOptions: readonly number[]
+  private dbxStatus: 'idle' | 'busy' | 'ok' | 'error' = 'idle'
+  private dbxTimer: number | null = null
+  private baseRun: { readonly sql: string; readonly connectionId: string; readonly database: string | null } | null = null
   private sql: string
   private selection: string | null = null
   private selectionBlocked = false
@@ -99,13 +115,21 @@ export class SqlCard {
    */
   constructor(private fence: SqlFence, private readonly deps: CardDeps) {
     this.sql = fence.sql
+    const configuredLimit = Math.max(1, Math.min(1000, deps.config.maxRows || 100))
+    this.maxRows = configuredLimit
+    this.rowLimitOptions = Array.from(new Set([...BASE_ROW_LIMITS, configuredLimit])).sort((a, b) => a - b)
     this.root = document.createElement('div')
     this.root.className = 'dsb-root dsb-card-body'
     this.root.dataset.dshSqlRunner = 'card'
     this.react = createRoot(this.root)
     this.toolbarMount = document.createElement('div')
     this.toolbarMount.className = 'dsb-root dsb-banner-toolbar'
-    this.panel = new ResultPanel(deps.copy)
+    this.panel = new ResultPanel(deps.copy, {
+      onApply: spec => { void this.runPushdown(spec) },
+      onReset: () => {
+        if (this.baseRun !== null) void this.run(this.baseRun.sql)
+      },
+    })
     this.originalButtons = new OriginalStatementButtons(fence.card, deps.copy.dictionary.runStatement, sql => { if (!this.open) void this.run(sql) })
     this.attachToolbar()
     this.attach()
@@ -181,12 +205,18 @@ export class SqlCard {
       chip: this.selectionBlocked ? d.ambiguousSelection : statement + ' · ' + (this.deps.config.readOnly ? d.readOnly : d.writable),
       chipHint: refused ? d.readOnlyBlocked : shortcutHint,
       refused: refused || this.selectionBlocked,
+      maxRows: this.maxRows,
+      rowLimitOptions: this.rowLimitOptions,
+      connectionError: this.connectionError,
+      databaseError: this.databaseError,
+      dbxStatus: this.dbxStatus,
       onShortcut: this.onShortcut,
       onRun: () => { void this.run() },
       onMode: open => { this.setMode(open) },
       onRevert: () => { this.revertDraft() },
       onConnection: id => {
         this.connection = id
+        this.databaseError = null
         this.databasePrefs.setConnection(id)
         void this.refreshDatabases()
       },
@@ -196,6 +226,12 @@ export class SqlCard {
         this.refreshEditorTarget()
         this.render()
       },
+      onRefreshConnections: () => { void this.manualRefreshConnections() },
+      onMaxRows: limit => {
+        this.maxRows = limit
+        this.render()
+      },
+      onOpenInDbx: () => { void this.handoffToDbx() },
     }))
   }
 
@@ -237,6 +273,8 @@ export class SqlCard {
   /** Abort the in-flight run, drop the panel, and detach from the DOM. */
   dispose(): void {
     this.disposed = true
+    if (this.dbxTimer !== null) window.clearTimeout(this.dbxTimer)
+    this.dbxTimer = null
     this.controller?.abort()
     this.controller = null
     this.catalog?.abort()
@@ -355,16 +393,87 @@ export class SqlCard {
   /** Populate the connection picker, restoring the last valid choice. */
   private async fillConnections(): Promise<void> {
     const payload = await this.deps.connections()
+    await this.applyConnections(payload)
+  }
+
+  /**
+   * Apply a fresh connections payload (from initial load, manual refresh, or
+   * page-level recovery broadcast). Preserves an already-valid selection.
+   * @param payload - latest connections response from the Host.
+   */
+  async applyConnections(payload: ConnectionsPayload): Promise<void> {
     if (this.disposed) return
+    const d = this.deps.copy.dictionary
     this.loadingTargets = false
-    if (!payload.ok || payload.targets.length === 0) {
+    if (!payload.ok) {
+      this.connectionError = {
+        headline: failureHeadline(d, payload.failure.code),
+        detail: failureDetail(d, payload.failure.code, payload.failure.detail, this.deps.config.maxStatements),
+      }
       this.render()
       return
     }
+    this.connectionError = null
+    if (payload.targets.length === 0) {
+      this.targets = []
+      this.connection = ''
+      this.databases = []
+      this.database = ''
+      this.render()
+      return
+    }
+    const previous = this.connection
     this.targets = payload.targets
-    this.connection = [this.databasePrefs.lastConnection(), this.deps.config.defaultConnectionId]
-      .find((id): id is string => this.targets.some(target => target.id === id)) ?? this.targets[0]?.id ?? ''
-    await this.refreshDatabases()
+    const keepCurrent = previous !== '' && this.targets.some(target => target.id === previous)
+    this.connection = keepCurrent
+      ? previous
+      : [this.databasePrefs.lastConnection(), this.deps.config.defaultConnectionId]
+          .find((id): id is string => this.targets.some(target => target.id === id)) ?? this.targets[0]?.id ?? ''
+    if (!keepCurrent || this.databases.length === 0 || this.databaseError !== null) {
+      await this.refreshDatabases()
+    } else {
+      this.render()
+    }
+  }
+
+  /** Trigger a manual refresh of DBX connections and databases. */
+  private async manualRefreshConnections(): Promise<void> {
+    if (this.disposed) return
+    this.loadingTargets = true
+    this.databaseError = null
+    this.render()
+    if (this.deps.refreshConnections !== undefined) {
+      await this.deps.refreshConnections()
+      return
+    }
+    const payload = await this.deps.connections(true)
+    await this.applyConnections(payload)
+  }
+
+  /** Open the active SQL statement inside the DBX desktop application. */
+  private async handoffToDbx(): Promise<void> {
+    if (this.disposed || this.connection === '') return
+    if (this.dbxTimer !== null) window.clearTimeout(this.dbxTimer)
+    this.dbxStatus = 'busy'
+    this.render()
+    try {
+      const payload = await openInDbx({
+        sql: this.effectiveSql(),
+        connectionId: this.connection,
+        database: this.database || null,
+      })
+      if (this.disposed) return
+      this.dbxStatus = payload.ok ? 'ok' : 'error'
+    } catch {
+      if (this.disposed) return
+      this.dbxStatus = 'error'
+    }
+    this.render()
+    this.dbxTimer = window.setTimeout(() => {
+      if (this.disposed) return
+      this.dbxStatus = 'idle'
+      this.render()
+    }, 3000)
   }
 
   /** Load the database list, ignoring responses from superseded selections. */
@@ -373,20 +482,46 @@ export class SqlCard {
     const connectionId = this.connection
     this.database = ''
     this.databases = []
+    this.databaseError = null
     this.loadingDatabases = connectionId !== ''
     this.refreshEditorTarget()
     this.render()
     if (connectionId === '') return
     const remembered = this.databasePrefs.get(connectionId)
     const wanted = remembered === undefined ? this.deps.config.defaultDatabase : remembered
-    const payload = await listDatabases(connectionId).catch(() => null)
+    const payload = await listDatabases(connectionId).catch((error: unknown) => ({
+      ok: false as const,
+      failure: { code: 'gateway-error' as const, detail: error instanceof Error ? error.message : String(error) },
+    }))
     if (this.disposed || load !== this.databaseLoad) return
-    this.databases = payload?.ok === true ? payload.databases : wanted === null ? [] : [wanted]
+    if (payload.ok) {
+      this.databaseError = null
+      this.databases = payload.databases
+    } else {
+      this.databaseError = payload.failure.detail || failureHeadline(this.deps.copy.dictionary, payload.failure.code)
+      this.databases = wanted === null ? [] : [wanted]
+    }
     if (wanted !== null && this.databases.includes(wanted)) this.database = wanted
     else if (wanted !== null && remembered !== undefined) this.databasePrefs.set(connectionId, null)
     this.loadingDatabases = false
     this.refreshEditorTarget()
     this.render()
+  }
+
+  /** Re-run the last base SELECT with server-side WHERE/ORDER BY/LIMIT/OFFSET pushdown. */
+  private async runPushdown(spec: PushdownSpec): Promise<void> {
+    if (this.baseRun === null) return
+    const wrapped = buildPushdownSql(this.baseRun.sql, spec)
+    if (wrapped === null) return
+    const limit = spec.limit ?? this.maxRows
+    const offset = spec.offset ?? 0
+    const page = Math.floor(offset / Math.max(1, limit)) + 1
+    await this.runInternal(wrapped, this.baseRun.connectionId, this.baseRun.database, {
+      baseSql: this.baseRun.sql,
+      pushdownActive: true,
+      page,
+      pageSize: limit,
+    })
   }
 
   /** Run, or cancel the run already in flight. */
@@ -396,7 +531,6 @@ export class SqlCard {
       return
     }
     if (this.disposed || this.loadingDatabases || this.connection === '') return
-    const d = this.deps.copy.dictionary
     const connectionId = this.connection
     const selectionChanged = this.syncSelection()
     if (statement === undefined && this.selectionBlocked) {
@@ -405,28 +539,51 @@ export class SqlCard {
     }
     const sql = statement ?? this.effectiveSql()
     const database = this.database || null
+    this.baseRun = { sql, connectionId, database }
+    await this.runInternal(sql, connectionId, database, {
+      baseSql: sql,
+      pushdownActive: false,
+      page: 1,
+      pageSize: this.maxRows,
+    })
+  }
+
+  /** Execute one SQL payload against the Host and update the result panel. */
+  private async runInternal(
+    sql: string,
+    connectionId: string,
+    database: string | null,
+    meta: { readonly baseSql: string; readonly pushdownActive: boolean; readonly page: number; readonly pageSize: number },
+  ): Promise<void> {
+    if (this.controller !== null) this.controller.abort()
+    const d = this.deps.copy.dictionary
     const controller = new AbortController()
     this.controller = controller
     this.catalog?.abort()
     this.catalog = null
     this.render()
     this.panel.showBusy()
+    const targetInfo = this.targets.find(target => target.id === connectionId)
     try {
-      const payload = await executeSql({ sql, connectionId, database, maxRows: null }, controller.signal)
+      const payload = await executeSql({ sql, connectionId, database, maxRows: this.maxRows }, controller.signal)
       if (this.disposed) return
       if (controller.signal.aborted) {
         this.panel.showCancelled()
       } else if (payload.ok) {
         this.panel.show(payload.result, {
-          connectionId, database, tables: extractTableRefs(sql).map(table => table.qualified),
+          connectionId,
+          database,
+          tables: extractTableRefs(meta.baseSql).map(table => table.qualified),
+          engine: targetInfo?.type ?? null,
+          baseSql: meta.baseSql,
+          pushdownActive: meta.pushdownActive,
+          page: meta.page,
+          pageSize: meta.pageSize,
         })
-        // A Host half from before this feature omits the key entirely; that is a
-        // stale process, not a deployment choice, and the reader should be told
-        // instead of wondering why every header lost its type.
         if (this.deps.config.columnMetadata === undefined) {
           this.panel.setColumnMetaStale()
         } else if (this.deps.config.columnMetadata && payload.result.columns.length > 0) {
-          void this.enrich(sql, connectionId, database)
+          void this.enrich(meta.baseSql, connectionId, database)
         }
       } else {
         this.panel.showFailure(

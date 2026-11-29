@@ -123,6 +123,12 @@ export interface ExecuteRequestBody {
 
 /** Read-only metadata for one table selected from a query result. */
 export const TABLE_DETAILS_PATH = '/dsh-sqlboy/table-details'
+/** Path that reports Host tool registry and DBX MCP readiness. */
+export const HEALTH_PATH = '/dsh-sqlboy/health'
+/** Path that runs SQL in the DBX desktop app UI. */
+export const OPEN_IN_DBX_PATH = '/dsh-sqlboy/open-in-dbx'
+/** Path that opens a table in the DBX desktop app UI. */
+export const OPEN_TABLE_IN_DBX_PATH = '/dsh-sqlboy/open-table-in-dbx'
 
 export interface TableDetailsRequest {
   readonly connectionId: string
@@ -136,3 +142,32 @@ export type TableDetailsPayload = { readonly ok: true;
   readonly columns: TableDetailsPart<readonly ColumnMeta[]>;
   readonly ddl: TableDetailsPart<{ readonly text: string; readonly truncated: boolean } | null>;
 } | { readonly ok: false; readonly failure: SqlFailure }
+
+/** Diagnostic snapshot of Host tool availability for the configured DBX server. */
+export interface HealthPayload {
+  readonly ok: boolean
+  readonly toolsService: boolean
+  readonly serverName: string
+  readonly registeredTools: readonly string[]
+  readonly missingCoreTools: readonly string[]
+  readonly desktopHandoffAvailable: boolean
+}
+
+/** Request body for running SQL inside the DBX desktop application. */
+export interface OpenInDbxRequest {
+  readonly sql: string
+  readonly connectionId: string
+  readonly database: string | null
+}
+
+/** Request body for opening a table inside the DBX desktop application. */
+export interface OpenTableInDbxRequest {
+  readonly connectionId: string
+  readonly database: string | null
+  readonly table: string
+}
+
+/** Generic response for one-shot desktop handoff actions. */
+export type ActionPayload =
+  | { readonly ok: true; readonly detail: string }
+  | { readonly ok: false; readonly failure: SqlFailure }

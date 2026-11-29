@@ -219,5 +219,76 @@ test('table DDL uses a fixed read-only command on the original connection and qu
     connection_id: 'c1', database: 'analytics', sql: 'SHOW CREATE TABLE `events`', max_rows: 1, cell_char_limit: 4000,
   })
   assert.equal(await gateway.readTableDdl({ connectionId: 'c2', database: null, table }, signal()), null)
+  // The first list_connections cached every connection's engine, so c2 does not trigger a second list_connections call.
+  assert.equal(invoker.calls.length, 2)
+})
+
+test('read-only calls retry once on transient transport failures, while writes never retry', async () => {
+  let selectAttempts = 0
+  const invoker = fakeInvoker(request => {
+    if (request.arguments.sql === 'SELECT 1') {
+      selectAttempts += 1
+      if (selectAttempts === 1) return { ok: false, code: 'gateway-error', detail: 'MySQL server has gone away' }
+      return { ok: true, text: RESULT_TEXT }
+    }
+    return { ok: false, code: 'gateway-error', detail: 'ECONNRESET' }
+  })
+  const gateway = new DbxSqlGateway({ invoker, serverName: 'dbx', retryDelayMs: 0 })
+  const res = await gateway.execute({ sql: 'SELECT 1', connectionId: 'c1', database: null, maxRows: 10 }, signal())
+  assert.equal(res.rowCount, 1)
+  assert.equal(selectAttempts, 2)
+
+  await assert.rejects(
+    gateway.execute({ sql: 'DELETE FROM t WHERE id = 1', connectionId: 'c1', database: null, maxRows: 10 }, signal()),
+    err => err instanceof GatewayError && err.code === 'gateway-error',
+  )
+  // 2 calls for SELECT retry + 1 call for DELETE (no retry) = 3
   assert.equal(invoker.calls.length, 3)
+})
+
+test('table DDL stitches truncated chunks via cell_char_offset', async () => {
+  const CHUNK_1 = [
+    '| Table | Create Table |',
+    '|---|---|',
+    '| events | CREATE TABLE `events` (',
+    '  `id` bigint [chars 0..4000; next cell_char_offset=4000] |',
+    '(1 rows, 5ms)',
+  ].join('\n')
+  const CHUNK_2 = [
+    '| Table | Create Table |',
+    '|---|---|',
+    '| events | NOT NULL) ENGINE=InnoDB |',
+    '(1 rows, 3ms)',
+  ].join('\n')
+  const invoker = fakeInvoker(request => {
+    if (request.name.endsWith('list_connections')) {
+      return { ok: true, text: '| id | name | type |\n|---|---|---|\n| c1 | Test | mysql |' }
+    }
+    return { ok: true, text: request.arguments.cell_char_offset === 4000 ? CHUNK_2 : CHUNK_1 }
+  })
+  const gateway = new DbxSqlGateway({ invoker, serverName: 'dbx', retryDelayMs: 0 })
+  const ddl = await gateway.readTableDdl(
+    { connectionId: 'c1', database: 'analytics', table: { table: 'events', schema: null, qualified: 'events' } },
+    signal(),
+  )
+  assert.deepEqual(ddl, {
+    text: 'CREATE TABLE `events` (\n  `id` bigintNOT NULL) ENGINE=InnoDB',
+    truncated: false,
+  })
+  assert.equal(invoker.calls.length, 3)
+  assert.equal(invoker.calls[2].arguments.cell_char_offset, 4000)
+})
+
+test('desktop handoff calls dbx_execute_and_show and dbx_open_table', async () => {
+  const invoker = fakeInvoker(() => ({ ok: true, text: 'Opened in DBX' }))
+  const gateway = new DbxSqlGateway({ invoker, serverName: 'dbx' })
+  assert.equal(await gateway.executeAndShow({ sql: 'SELECT 1', connectionId: 'c1', database: 'genesis' }, signal()), 'Opened in DBX')
+  assert.equal(invoker.calls[0].name, 'mcp__dbx__dbx_execute_and_show')
+  assert.deepEqual(invoker.calls[0].arguments, { connection_id: 'c1', sql: 'SELECT 1', database: 'genesis' })
+
+  assert.equal(await gateway.openTable({
+    connectionId: 'c1', database: 'default', table: { schema: 'analytics', table: 'events', qualified: 'analytics.events' },
+  }, signal()), 'Opened in DBX')
+  assert.equal(invoker.calls[1].name, 'mcp__dbx__dbx_open_table')
+  assert.deepEqual(invoker.calls[1].arguments, { connection_id: 'c1', table: 'events', database: 'analytics' })
 })

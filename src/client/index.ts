@@ -10,7 +10,7 @@
  */
 
 import type { ConnectionsPayload, RunnerConfig } from '../wire.js'
-import { listConnections, runnerConfig } from './api.js'
+import { invalidateDatabasesCache, invalidateRunnerConfig, listConnections, runnerConfig } from './api.js'
 import { SqlCard } from './card.js'
 import { CARD_SELECTOR, readFence } from './detect.js'
 import { dictionaryFor } from './i18n.js'
@@ -106,8 +106,13 @@ function mountRunner(language: string): () => void {
   const timers = new Map<HTMLElement, number>()
   let configRequest: Promise<RunnerConfig> | null = null
   let connectionsRequest: Promise<ConnectionsPayload> | null = null
+  let cachedConnections: { readonly payload: ConnectionsPayload; readonly fetchedAt: number } | null = null
+  let lastConnectionsFailed = false
   let disabled = false
   let pending = new Set<HTMLElement>()
+
+  /** How long a successful connection list stays fresh before automatic re-check. */
+  const CONNECTIONS_TTL_MS = 30_000
 
   /** Bootstrap facts, or null when the Host half is not installed. */
   const ensureConfig = async (): Promise<RunnerConfig | null> => {
@@ -123,19 +128,54 @@ function mountRunner(language: string): () => void {
   /** Catalog facts for every editor on this page; built with the first card. */
   let catalog: SchemaCatalog | null = null
 
-  /** Connections for every card on this page, fetched once. */
-  const connections = async (): Promise<ConnectionsPayload> => {
-    connectionsRequest ??= listConnections().catch((error: unknown) => {
-      connectionsRequest = null
-      return {
-        ok: false as const,
-        failure: {
-          code: 'tool-unavailable' as const,
-          detail: error instanceof Error ? error.message : String(error),
-        },
+  /**
+   * Fetch connections, sharing one in-flight call across cards.
+   * Failed responses are never cached so the next probe or button press retries.
+   */
+  const connections = async (force = false): Promise<ConnectionsPayload> => {
+    if (!force && cachedConnections !== null && Date.now() - cachedConnections.fetchedAt < CONNECTIONS_TTL_MS) {
+      return cachedConnections.payload
+    }
+    if (force) {
+      cachedConnections = null
+      if (lastConnectionsFailed) {
+        invalidateRunnerConfig()
+        configRequest = null
       }
-    })
+    }
+    if (connectionsRequest === null || force) {
+      const request = listConnections()
+        .catch((error: unknown): ConnectionsPayload => ({
+          ok: false,
+          failure: {
+            code: 'tool-unavailable',
+            detail: error instanceof Error ? error.message : String(error),
+          },
+        }))
+        .then(payload => {
+          if (connectionsRequest === request) connectionsRequest = null
+          if (payload.ok && payload.targets.length > 0) {
+            cachedConnections = { payload, fetchedAt: Date.now() }
+            lastConnectionsFailed = false
+          } else {
+            cachedConnections = null
+            lastConnectionsFailed = !payload.ok
+          }
+          return payload
+        })
+      connectionsRequest = request
+    }
     return await connectionsRequest
+  }
+
+  /** Force-refresh connections and push the latest targets to every mounted card. */
+  const refreshConnections = async (): Promise<ConnectionsPayload> => {
+    invalidateDatabasesCache()
+    const payload = await connections(true)
+    for (const instance of cards.values()) {
+      void instance.applyConnections(payload)
+    }
+    return payload
   }
 
   /** Attach or refresh one card. */
@@ -172,7 +212,7 @@ function mountRunner(language: string): () => void {
     const fence = readFence(card)
     if (fence === null) return
     catalog ??= new SchemaCatalog(config.completion === true)
-    const instance = new SqlCard(fence, { copy, config, connections, catalog })
+    const instance = new SqlCard(fence, { copy, config, connections, refreshConnections, catalog })
     cards.set(card, instance)
   }
 
@@ -247,6 +287,18 @@ function mountRunner(language: string): () => void {
   }
   document.addEventListener('selectionchange', onSelectionChange)
 
+  // Recover automatically when the user returns to this tab or network returns
+  // after a sleep/outage where DBX connections previously failed.
+  const onRecover = (): void => {
+    if (disabled || cards.size === 0) return
+    if (document.visibilityState === 'hidden') return
+    if (lastConnectionsFailed || cachedConnections === null) {
+      void refreshConnections()
+    }
+  }
+  document.addEventListener('visibilitychange', onRecover)
+  window.addEventListener('online', onRecover)
+
   for (const card of Array.from(document.querySelectorAll<HTMLElement>(CARD_SELECTOR))) pending.add(card)
   flush()
 
@@ -255,6 +307,8 @@ function mountRunner(language: string): () => void {
     observer.disconnect()
     if (frame !== null) window.cancelAnimationFrame(frame)
     document.removeEventListener('selectionchange', onSelectionChange)
+    document.removeEventListener('visibilitychange', onRecover)
+    window.removeEventListener('online', onRecover)
     for (const timer of timers.values()) window.clearTimeout(timer)
     timers.clear()
     for (const instance of cards.values()) instance.dispose()

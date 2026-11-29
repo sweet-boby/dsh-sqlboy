@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { formatJson, formatMarkdown, formatTsv, formatValues, toRecords } from '../lib/client/format.js'
+import {
+  formatColumnInList,
+  formatCsv,
+  formatInsert,
+  formatJson,
+  formatMarkdown,
+  formatRowInsert,
+  formatRowJson,
+  formatTsv,
+  formatValues,
+  toRecords,
+} from '../lib/client/format.js'
 
 /** A result set shaped like the one the gateway hands the panel. */
 const RESULT = {
@@ -50,4 +61,39 @@ test('JSON keeps column order and nullness', () => {
   const parsed = JSON.parse(formatJson(RESULT))
   assert.deepEqual(Object.keys(parsed[0]), ['id', 'tag', 'note'])
   assert.equal(parsed[0].note, null)
+})
+
+test('CSV writes RFC 4180 escaping with optional UTF-8 BOM and empty field for NULL', () => {
+  const special = {
+    ...RESULT,
+    rows: [[{ text: '1', isNull: false }, { text: 'a,"b"\nc', isNull: false }, { text: null, isNull: true }]],
+  }
+  const csv = formatCsv(special, true)
+  assert.equal(csv.startsWith('\uFEFF'), true)
+  assert.equal(csv.slice(1), 'id,tag,note\r\n1,"a,""b""\nc",')
+})
+
+test('SQL INSERT and row-level copy helpers quote identifiers and values safely', () => {
+  const sql = formatInsert(RESULT, 'analytics.events', 'backtick')
+  assert.equal(
+    sql,
+    [
+      "INSERT INTO `analytics`.`events` (`id`, `tag`, `note`) VALUES ('1', 'a|b', NULL);",
+      "INSERT INTO `analytics`.`events` (`id`, `tag`, `note`) VALUES ('2', '', 'x\ty');",
+    ].join('\n'),
+  )
+  const rowJson = JSON.parse(formatRowJson(RESULT.columns, RESULT.rows[0]))
+  assert.deepEqual(rowJson, { id: '1', tag: 'a|b', note: null })
+  assert.equal(
+    formatRowInsert(RESULT.columns, RESULT.rows[0], 'events'),
+    "INSERT INTO `events` (`id`, `tag`, `note`) VALUES ('1', 'a|b', NULL);",
+  )
+  assert.equal(
+    formatColumnInList(RESULT.rows.map(row => row[0]), true),
+    'IN (1, 2)',
+  )
+  assert.equal(
+    formatColumnInList(RESULT.rows.map(row => row[1])),
+    "IN ('a|b', '')",
+  )
 })

@@ -1,0 +1,15 @@
+/**
+ * Entry stylesheet for dsh-sqlboy.
+ *
+ * Uses Tailwind CSS v4 theme + utilities with an explicit `dsb:` prefix and
+ * intentionally omits Tailwind's global Preflight reset so the plugin's injected
+ * <style> never collides with or resets the DSH Host document.
+ */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme) prefix(dsb);
+@import "tailwindcss/utilities.css" layer(utilities) prefix(dsb) source("..");
+
+@import "./tokens.css";
+@import "./toolbar.css";
+@import "./grid.css";
+@import "./filters.css";

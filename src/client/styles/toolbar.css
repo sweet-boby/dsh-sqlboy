@@ -1,0 +1,610 @@
+/**
+ * SQL card toolbar, searchable connection/database pickers, CodeMirror editor
+ * chrome, result header bar, tabs, copy/export controls, and modal dialogs.
+ */
+.dsb-card-body {
+    @apply dsb:min-w-0 dsb:max-w-full;
+  }
+
+  .dsb-bar {
+    @apply dsb:flex dsb:items-center dsb:flex-wrap dsb:m-0 dsb:px-1;
+    gap: 5px 8px;
+  }
+
+  [data-code-block-banner]:has(> .dsb-banner-toolbar:not(:empty)) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 4px 8px;
+  }
+
+  .dsb-banner-toolbar {
+    @apply dsb:min-w-0 dsb:max-w-full;
+  }
+
+  .dsb-banner-toolbar:empty {
+    @apply dsb:hidden;
+  }
+
+  .dsb-banner-toolbar .dsb-bar,
+  .dsb-editor-head .dsb-bar {
+    @apply dsb:p-0 dsb:justify-start;
+  }
+
+  .dsb-editor-head .dsb-bar {
+    font: 12px/1.5 var(--dsw-font-family, system-ui);
+  }
+
+  .dsb-bar > * {
+    @apply dsb:max-w-full;
+  }
+
+  .dsb-run-controls,
+  .dsb-targets,
+  .dsb-result-actions,
+  .dsb-result-summary {
+    @apply dsb:flex dsb:items-center dsb:min-w-0 dsb:flex-wrap;
+    gap: 5px 6px;
+  }
+
+  .dsb-targets > * {
+    @apply dsb:min-w-0;
+    max-width: min(192px, 100%);
+  }
+
+  /* Shared control baseline */
+  .dsb-run,
+  .dsb-select,
+  .dsb-action {
+    @apply dsb:transition-colors dsb:duration-150;
+    height: var(--dsb-control-height);
+    border-radius: var(--dsb-control-radius);
+    font: inherit;
+  }
+
+  .dsb-run {
+    @apply dsb:inline-flex dsb:items-center dsb:gap-1.5 dsb:px-2.5 dsb:font-medium dsb:cursor-pointer dsb:whitespace-nowrap;
+    border: 1px solid transparent;
+    background: var(--dsb-accent);
+    color: var(--dsb-on-accent);
+    box-shadow: var(--dsb-elev-sm);
+  }
+
+  @media (hover: hover) {
+    .dsb-run[data-busy="false"]:hover:not(:disabled) {
+      background: var(--dsw-alias-button-primary-hover, color-mix(in srgb, var(--dsb-accent) 88%, #000));
+    }
+  }
+
+  .dsb-run:disabled,
+  .dsb-select:disabled {
+    @apply dsb:opacity-50 dsb:cursor-default;
+  }
+
+  .dsb-run[data-busy="true"] {
+    background: color-mix(in srgb, var(--dsb-danger) 7%, var(--dsb-base));
+    color: var(--dsb-danger);
+    border-color: color-mix(in srgb, var(--dsb-danger) 35%, var(--dsb-border));
+    box-shadow: none;
+  }
+
+  .dsb-select {
+    @apply dsb:min-w-0 dsb:px-2 dsb:cursor-pointer dsb:text-ellipsis;
+    max-width: min(192px, 100%);
+    border: 1px solid var(--dsb-divider);
+    background: var(--dsb-base);
+    color: var(--dsb-text);
+    box-shadow: var(--dsb-elev-sm);
+  }
+
+  .dsb-action {
+    @apply dsb:inline-flex dsb:items-center dsb:justify-center dsb:gap-1 dsb:px-2 dsb:cursor-pointer dsb:whitespace-nowrap;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--dsb-secondary);
+  }
+
+  @media (hover: hover) {
+    .dsb-action:hover:not(:disabled),
+    .dsb-tabs button[aria-pressed="false"]:hover {
+      background: var(--dsb-tint);
+      color: var(--dsb-text);
+    }
+
+    .dsb-select:hover:not(:disabled) {
+      border-color: var(--dsb-border-strong);
+      background: var(--dsb-surface-subtle);
+    }
+  }
+
+  .dsb-action[aria-pressed="true"] {
+    color: var(--dsb-text);
+    background: var(--dsb-tint-strong);
+    border-color: var(--dsb-divider);
+  }
+
+  .dsb-action[hidden] {
+    @apply dsb:hidden;
+  }
+
+  .dsb-refresh-btn {
+    @apply dsb:inline-grid dsb:place-items-center dsb:p-0 dsb:flex-none;
+    width: var(--dsb-control-height);
+    border-color: var(--dsb-divider);
+    background: var(--dsb-base);
+    box-shadow: var(--dsb-elev-sm);
+  }
+
+  .dsb-refresh-btn[data-loading="true"] svg {
+    animation: dsb-spin 0.75s linear infinite;
+  }
+
+  .dsb-limit-select,
+  .dsb-export-select {
+    @apply dsb:w-auto;
+    max-width: 128px;
+  }
+
+  .dsb-dbx-btn {
+    font-size: 11.5px;
+    border-color: var(--dsb-border);
+    background: var(--dsb-base);
+    color: var(--dsb-text);
+    box-shadow: var(--dsb-elev-sm);
+  }
+
+  /* Searchable connection & database picker */
+  .dsb-db-picker {
+    @apply dsb:min-w-0;
+    font: inherit;
+  }
+
+  .dsb-db-trigger {
+    @apply dsb:inline-flex dsb:items-center dsb:gap-1.5 dsb:align-middle;
+  }
+
+  .dsb-db-trigger span {
+    @apply dsb:min-w-0 dsb:truncate;
+  }
+
+  .dsb-db-trigger svg {
+    @apply dsb:flex-none dsb:opacity-65;
+  }
+
+  .dsb-db-panel {
+    @apply dsb:p-2 dsb:rounded-xl;
+    width: min(292px, calc(100vw - 24px));
+    max-height: min(312px, 60dvh);
+    font: inherit;
+    color: var(--dsb-text);
+    border: 1px solid var(--dsb-border);
+    background: var(--dsb-overlay);
+    box-shadow: var(--dsb-elev-pop);
+  }
+
+  .dsb-db-panel:popover-open {
+    @apply dsb:flex dsb:flex-col dsb:gap-1.5;
+  }
+
+  @supports (position-area: block-end) {
+    .dsb-db-panel {
+      inset: auto;
+      margin: 4px;
+      position-area: block-end span-inline-end;
+      position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+      justify-self: start;
+      align-self: start;
+    }
+  }
+
+  .dsb-db-search {
+    @apply dsb:w-full dsb:flex-none dsb:px-2.5 dsb:py-1.5 dsb:rounded-lg;
+    font: inherit;
+    color: inherit;
+    background: var(--dsb-base);
+    border: 1px solid var(--dsb-border);
+    outline: none;
+  }
+
+  .dsb-db-search:focus-visible {
+    border-color: var(--dsb-filter-accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsb-filter-accent) 18%, transparent);
+  }
+
+  .dsb-db-list {
+    @apply dsb:min-h-0 dsb:overflow-auto;
+    overscroll-behavior: contain;
+  }
+
+  .dsb-db-option {
+    @apply dsb:grid dsb:items-start dsb:px-2 dsb:py-1.5 dsb:rounded-md dsb:cursor-pointer dsb:transition-colors;
+    grid-template-columns: 16px minmax(0, 1fr);
+    overflow-wrap: anywhere;
+  }
+
+  .dsb-db-option > span {
+    color: var(--dsb-filter-accent);
+    font-weight: 600;
+  }
+
+  .dsb-db-option small {
+    @apply dsb:block;
+    color: var(--dsb-dim);
+    font-size: 11px;
+  }
+
+  .dsb-db-option[data-active="true"] {
+    background: var(--dsb-tint-strong);
+  }
+
+  @media (hover: hover) {
+    .dsb-db-option:hover {
+      background: var(--dsb-tint);
+    }
+  }
+
+  .dsb-db-empty {
+    @apply dsb:px-2 dsb:py-2 dsb:text-center;
+    color: var(--dsb-dim);
+  }
+
+  /* Inline status chips & statement run gutters */
+  .dsb-chip {
+    color: var(--dsb-secondary);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+
+  .dsb-chip[data-tone="warn"],
+  .dsb-copy-feedback[data-tone="error"] {
+    color: var(--dsb-danger);
+  }
+
+  .md-code-block[data-dsb-editing="true"] {
+    display: none !important;
+  }
+
+  .dsb-edit[data-modified="true"] {
+    @apply dsb:inline-flex dsb:items-center dsb:gap-1.5;
+  }
+
+  .dsb-edit[data-modified="true"]::after {
+    content: "";
+    @apply dsb:flex-none dsb:rounded-full;
+    width: 5px;
+    height: 5px;
+    background: var(--dsb-filter-accent);
+  }
+
+  .md-code-block.dsb-has-runs {
+    position: relative;
+  }
+
+  .md-code-block.dsb-has-runs [data-code-block-content] pre {
+    padding-inline-start: var(--dsb-run-inset);
+  }
+
+  .dsb-original-runs {
+    @apply dsb:absolute dsb:pointer-events-none;
+    inset: 0 auto 0 8px;
+  }
+
+  .dsb-original-runs .dsb-statement-run {
+    @apply dsb:absolute dsb:pointer-events-auto;
+    transform: translateY(-50%);
+  }
+
+  .dsb-statement-run {
+    @apply dsb:inline-grid dsb:place-items-center dsb:p-0 dsb:border-0 dsb:rounded dsb:cursor-pointer dsb:transition-colors;
+    width: 20px;
+    height: 20px;
+    background: transparent;
+    color: var(--dsw-alias-state-success-primary, #16a34a);
+    font: 14px/1 system-ui;
+  }
+
+  .dsb-statement-run[hidden] {
+    @apply dsb:hidden;
+  }
+
+  .dsb-statement-run:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -1px;
+  }
+
+  @media (hover: hover) {
+    .dsb-statement-run:hover:not(:disabled) {
+      background: var(--dsb-tint);
+    }
+  }
+
+  .dsb-statement-run:disabled {
+    @apply dsb:opacity-45 dsb:cursor-default;
+  }
+
+  .dsb-editor-runs .cm-gutterElement {
+    @apply dsb:flex dsb:items-center;
+    line-height: 0;
+  }
+
+  .dsb-editor-runs .cm-gutterElement > div {
+    @apply dsb:flex;
+  }
+
+  /* SQL editor surface */
+  .dsb-editor {
+    @apply dsb:mt-4 dsb:mb-3;
+    border-radius: var(--dsw-radius-lg, 14px);
+    background: var(--dsb-surface);
+    border: 1px solid var(--dsb-divider);
+  }
+
+  .dsb-editor[hidden],
+  .dsb-result[hidden],
+  .dsb-notice[hidden] {
+    @apply dsb:hidden;
+  }
+
+  .dsb-editor:focus-within {
+    border-color: var(--dsb-border-strong);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsb-filter-accent) 12%, transparent);
+  }
+
+  .dsb-editor-head {
+    @apply dsb:flex dsb:items-center dsb:flex-wrap dsb:px-3.5 dsb:py-1.5;
+    gap: 5px 8px;
+    min-height: 38px;
+    background: var(--dsw-alias-markdown-code-block-banner, var(--dsb-surface));
+    border-bottom: 1px solid var(--dsb-divider);
+    border-start-start-radius: inherit;
+    border-start-end-radius: inherit;
+    font-size: 11px;
+    line-height: 18px;
+  }
+
+  .dsb-editor-lang {
+    font-family: var(--dsb-mono);
+    color: var(--dsb-text);
+    @apply dsb:font-medium;
+  }
+
+  .dsb-editor-badge {
+    color: var(--dsb-filter-accent);
+    @apply dsb:font-medium;
+  }
+
+  .dsb-shortcuts {
+    color: var(--dsb-dim);
+  }
+
+  .dsb-editor-catalog-hint {
+    @apply dsb:px-3.5 dsb:py-1.5;
+    border-top: 1px solid var(--dsb-divider);
+    color: var(--dsb-secondary);
+  }
+
+  /* Connection error banner */
+  .dsb-conn-error {
+    @apply dsb:flex dsb:items-center dsb:flex-wrap dsb:mt-2 dsb:px-3 dsb:py-2;
+    gap: 6px 10px;
+    border: 1px solid color-mix(in srgb, var(--dsb-danger) 35%, var(--dsb-border));
+    border-radius: var(--dsb-control-radius);
+    background: color-mix(in srgb, var(--dsb-danger) 6%, var(--dsb-base));
+    color: var(--dsb-danger);
+  }
+
+  .dsb-conn-error strong {
+    @apply dsb:font-semibold;
+  }
+
+  .dsb-conn-error span {
+    color: var(--dsb-text);
+    overflow-wrap: anywhere;
+    flex: 1 1 180px;
+  }
+
+  .dsb-retry-btn {
+    @apply dsb:ms-auto;
+    border-color: var(--dsb-border);
+    background: var(--dsb-base);
+    color: var(--dsb-text);
+    height: 24px;
+    font-size: 11px;
+  }
+
+  /* Result container & header */
+  .dsb-result {
+    @apply dsb:mt-2.5 dsb:overflow-hidden;
+    border: 1px solid var(--dsb-border);
+    border-radius: var(--dsb-radius);
+    background: var(--dsb-base);
+    box-shadow: 0 2px 8px -2px rgba(15, 23, 42, 0.06);
+  }
+
+  .dsb-head {
+    @apply dsb:flex dsb:items-center dsb:flex-wrap dsb:px-3 dsb:py-2;
+    gap: 6px 10px;
+    color: var(--dsb-secondary);
+    background: var(--dsb-base);
+  }
+
+  .dsb-result[data-state="ok"] .dsb-head {
+    border-bottom: 1px solid var(--dsb-divider);
+  }
+
+  .dsb-head strong {
+    font: inherit;
+    color: var(--dsb-text);
+    @apply dsb:font-semibold;
+  }
+
+  .dsb-result-summary {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .dsb-result-actions {
+    @apply dsb:ms-auto;
+  }
+
+  .dsb-copy-feedback {
+    font-size: 11px;
+    color: var(--dsb-success);
+    @apply dsb:font-medium;
+  }
+
+  .dsb-copy-feedback:empty {
+    @apply dsb:hidden;
+  }
+
+  .dsb-spinner {
+    @apply dsb:rounded-full dsb:flex-none;
+    width: 13px;
+    height: 13px;
+    border: 2px solid var(--dsb-border-strong);
+    border-top-color: var(--dsb-filter-accent);
+    animation: dsb-spin 0.65s linear infinite;
+  }
+
+  /* Segmented view tabs & split copy group */
+  .dsb-tabs,
+  .dsb-copy-group {
+    @apply dsb:inline-flex dsb:items-stretch dsb:flex-nowrap dsb:min-w-0;
+  }
+
+  .dsb-tabs {
+    @apply dsb:p-0.5 dsb:gap-0.5;
+    background: var(--dsb-surface);
+    border: 1px solid var(--dsb-divider);
+    border-radius: var(--dsb-control-radius);
+  }
+
+  .dsb-tabs button {
+    @apply dsb:border-0 dsb:px-2.5 dsb:cursor-pointer dsb:whitespace-nowrap dsb:transition-all dsb:duration-150;
+    min-height: calc(var(--dsb-control-height) - 6px);
+    border-radius: calc(var(--dsb-control-radius) - 2px);
+    background: transparent;
+    color: var(--dsb-secondary);
+    font: inherit;
+    font-size: 11.5px;
+  }
+
+  .dsb-tabs button[aria-pressed="true"] {
+    background: var(--dsb-base);
+    color: var(--dsb-text);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 0 0 1px var(--dsb-divider);
+  }
+
+  .dsb-copy-group .dsb-action {
+    border-color: var(--dsb-border);
+    background: var(--dsb-base);
+    color: var(--dsb-text);
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+    box-shadow: var(--dsb-elev-sm);
+  }
+
+  .dsb-copy-group .dsb-select {
+    max-width: min(126px, 100%);
+    border-color: var(--dsb-border);
+    border-inline-start: 0;
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+    background: var(--dsb-surface-subtle);
+  }
+
+  /* Table structure / DDL & vertical record dialogs */
+  .dsb-table-dialog {
+    @apply dsb:p-0 dsb:overflow-auto;
+    width: min(760px, calc(100% - 24px));
+    max-height: 82dvh;
+    color: var(--dsb-text);
+    background: var(--dsb-overlay);
+    border: 1px solid var(--dsb-border);
+    border-radius: var(--dsb-radius);
+    box-shadow: var(--dsb-elev-pop);
+  }
+
+  .dsb-table-dialog::backdrop {
+    background: var(--dsw-alias-bg-mask-2, rgba(15, 23, 42, 0.36));
+    backdrop-filter: blur(2px);
+  }
+
+  .dsb-table-dialog-head,
+  .dsb-table-dialog-bar {
+    @apply dsb:flex dsb:flex-wrap dsb:items-center dsb:justify-between dsb:gap-2 dsb:px-4 dsb:py-2.5;
+    border-bottom: 1px solid var(--dsb-divider);
+  }
+
+  .dsb-table-dialog-head {
+    background: var(--dsb-surface-subtle);
+  }
+
+  .dsb-table-dialog-head strong {
+    font-size: 13px;
+    @apply dsb:font-semibold;
+  }
+
+  .dsb-table-dialog-bar code {
+    font-family: var(--dsb-mono);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .dsb-table-dialog-body {
+    @apply dsb:overflow-auto dsb:px-4 dsb:pb-4;
+  }
+
+  .dsb-table-dialog-body table {
+    @apply dsb:w-full dsb:border-collapse dsb:text-start;
+  }
+
+  .dsb-table-dialog-body :is(th, td) {
+    @apply dsb:px-2.5 dsb:py-2 dsb:text-start;
+    border-bottom: 1px solid var(--dsb-divider);
+  }
+
+  .dsb-table-dialog-body th {
+    @apply dsb:font-semibold;
+    color: var(--dsb-secondary);
+    font-size: 11px;
+  }
+
+  .dsb-record-dialog .dsb-record-val {
+    font-family: var(--dsb-mono);
+    white-space: pre-wrap;
+    word-break: break-all;
+    max-width: 440px;
+  }
+
+  /* SQL syntax highlight preview */
+  .dsb-pre.dsb-sql-preview {
+    @apply dsb:mt-3;
+    border-radius: var(--dsb-control-radius);
+    background: var(--shiki-background, var(--dsb-surface));
+    color: var(--shiki-foreground, var(--dsb-text));
+    border: 1px solid var(--dsb-divider);
+  }
+
+  .dsb-sql-preview .tok-keyword {
+    color: var(--shiki-token-keyword, var(--dsb-text));
+  }
+
+  .dsb-sql-preview :is(.tok-typeName, .tok-className) {
+    color: var(--shiki-token-function, var(--dsb-text));
+  }
+
+  .dsb-sql-preview .tok-string {
+    color: var(--shiki-token-string, var(--dsb-text));
+  }
+
+  .dsb-sql-preview :is(.tok-number, .tok-bool, .tok-null) {
+    color: var(--shiki-token-constant, var(--dsb-text));
+  }
+
+  .dsb-sql-preview .tok-comment {
+    color: var(--shiki-token-comment, var(--dsb-secondary));
+  }
+
+  .dsb-sql-preview :is(.tok-punctuation, .tok-operator) {
+    color: var(--shiki-token-punctuation, var(--dsb-text));
+  }

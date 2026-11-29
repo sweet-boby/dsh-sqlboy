@@ -86,3 +86,32 @@ test('the selected result view and copy failures are exposed alongside result ac
   assert.match(html, /Could not write to clipboard/)
   assert.doesNotMatch(html, />Column info</)
 })
+
+test('card view renders inline connection errors with retry, row limit selector, and open-in-dbx action', () => {
+  const html = renderToStaticMarkup(createElement(CardView, {
+    copy, open: false, modified: false, label: 'sql', connection: 'local', database: 'analytics',
+    targets: [{ id: 'local', name: 'Local', host: 'db.example.test', port: 3306 }], databases: ['analytics'],
+    connectionError: { headline: 'DBX MCP disconnected', detail: 'EPIPE' },
+    maxRows: 500, rowLimitOptions: [100, 500, 1000],
+    chip: 'SELECT · read-only', editorHost: noop, modeButton: noop, resultHost: noop,
+    onRefreshConnections: noop, onMaxRows: noop, onOpenInDbx: noop,
+  }))
+  assert.match(html, /role="alert"[^>]*>.*DBX MCP disconnected/)
+  assert.match(html, /aria-label="Row limit"/)
+  assert.match(html, /<option value="500" selected="">/)
+  assert.ok(html.includes(`>${copy.openInDbx}</button>`))
+})
+
+test('result toolbar exposes columns picker count and file export formats when callbacks are provided', () => {
+  const html = render('ok', {
+    totalColumns: 8,
+    hiddenColumns: 3,
+    onOpenColumns: noop,
+    onExport: noop,
+  })
+  assert.ok(html.includes(`${copy.columnsPicker} 5/8`))
+  assert.match(html, /aria-label="Export"/)
+  assert.match(html, /<option value="csv">/)
+  assert.match(html, /<option value="json">/)
+  assert.match(html, /<option value="insert">/)
+})

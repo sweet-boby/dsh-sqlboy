@@ -3,7 +3,8 @@ import { createServer } from 'node:http'
 import { test } from 'node:test'
 import { registerRoutes } from '../lib/infrastructure/http/routes.js'
 import {
-  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, SCHEMA_PATH, TABLE_DETAILS_PATH, TOKEN_HEADER,
+  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, HEALTH_PATH,
+  OPEN_IN_DBX_PATH, OPEN_TABLE_IN_DBX_PATH, SCHEMA_PATH, TABLE_DETAILS_PATH, TOKEN_HEADER,
 } from '../lib/wire.js'
 
 const CONFIG = {
@@ -64,7 +65,11 @@ async function boot(overrides = {}) {
       return { tables: [{ name: 't1', kind: 'BASE TABLE', comment: '表一' }], columns: [], failures: [] }
     },
   }
-  const dispose = registerRoutes({ server, executeSql, listTargets, describeColumns, describeSchema, tableDetails: overrides.tableDetails, config: CONFIG })
+  const dispose = registerRoutes({
+    server, executeSql, listTargets, describeColumns, describeSchema,
+    tableDetails: overrides.tableDetails, health: overrides.health, desktopHandoff: overrides.desktopHandoff,
+    config: overrides.config ?? CONFIG,
+  })
   const http = createServer((req, res) => {
     const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
     const handler = handlers.get(path)
@@ -390,5 +395,56 @@ test('table details require authorization and a single safe identifier, and pres
     assert.equal(response.status, 200)
     assert.deepEqual(await response.json(), { ok: true, columns: { ok: true, value: [{ name: 'id' }] }, ddl: { ok: false, detail: 'not allowed by DBX' } })
     assert.deepEqual(seen, [{ connectionId: 'run-target', database: 'run-db', table: { schema: 'other', table: 'events', qualified: 'other.events' } }])
+  } finally { await app.close() }
+})
+
+test('health endpoint requires auth and returns DBX tool readiness', async () => {
+  const app = await boot({
+    health: () => ({
+      ok: false,
+      toolsService: true,
+      serverName: 'dbx',
+      registeredTools: ['mcp__dbx__dbx_list_connections'],
+      missingCoreTools: ['mcp__dbx__dbx_execute_query'],
+      desktopHandoffAvailable: false,
+    }),
+  })
+  try {
+    assert.equal((await fetch(app.url + HEALTH_PATH)).status, 403)
+    const response = await fetch(app.url + HEALTH_PATH, { headers: { [TOKEN_HEADER]: 'tok' } })
+    assert.equal(response.status, 200)
+    const payload = await response.json()
+    assert.equal(payload.ok, false)
+    assert.deepEqual(payload.missingCoreTools, ['mcp__dbx__dbx_execute_query'])
+  } finally { await app.close() }
+})
+
+test('open-in-dbx enforces readOnly and forwards safe SQL to desktop handoff', async () => {
+  const calls = []
+  const app = await boot({
+    desktopHandoff: {
+      async executeAndShow(cmd) { calls.push(cmd); return 'Shown in DBX' },
+      async openTable(cmd) { calls.push(cmd); return 'Table opened' },
+    },
+  })
+  try {
+    const url = app.url + OPEN_IN_DBX_PATH
+    assert.equal((await post(url, { connectionId: 'c1', database: 'db', sql: 'SELECT 1' })).status, 403)
+    const blocked = await post(url, { connectionId: 'c1', database: 'db', sql: 'DELETE FROM t' }, { [TOKEN_HEADER]: 'tok' })
+    assert.equal(blocked.status, 400)
+    const blockedBody = await blocked.json()
+    assert.equal(blockedBody.ok, false)
+    assert.equal(blockedBody.failure.code, 'read-only-blocked')
+    assert.equal(calls.length, 0)
+
+    const okRes = await post(url, { connectionId: 'c1', database: 'db', sql: 'SELECT 1' }, { [TOKEN_HEADER]: 'tok' })
+    assert.equal(okRes.status, 200)
+    assert.deepEqual(await okRes.json(), { ok: true, detail: 'Shown in DBX' })
+    assert.deepEqual(calls, [{ connectionId: 'c1', database: 'db', sql: 'SELECT 1' }])
+
+    const tblRes = await post(app.url + OPEN_TABLE_IN_DBX_PATH, { connectionId: 'c1', database: 'db', table: 'analytics.events' }, { [TOKEN_HEADER]: 'tok' })
+    assert.equal(tblRes.status, 200)
+    assert.deepEqual(await tblRes.json(), { ok: true, detail: 'Table opened' })
+    assert.deepEqual(calls[1], { connectionId: 'c1', database: 'db', table: { schema: 'analytics', table: 'events', qualified: 'analytics.events' } })
   } finally { await app.close() }
 })

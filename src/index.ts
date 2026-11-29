@@ -16,7 +16,7 @@ import { ExecuteSql } from './application/execute-sql.js'
 import { DescribeSchema } from './application/describe-schema.js'
 import { ListTargets } from './application/list-targets.js'
 import { resolveConfig, MAX_ROWS_CEILING } from './config.js'
-import { createToolInvoker } from './infrastructure/cordis/tool-invoker.js'
+import { createToolInvoker, inspectDbxTools } from './infrastructure/cordis/tool-invoker.js'
 import { DbxSqlGateway } from './infrastructure/dbx/dbx-sql-gateway.js'
 import { registerRoutes } from './infrastructure/http/routes.js'
 import type { RouteServer } from './infrastructure/http/routes.js'
@@ -101,6 +101,8 @@ export function apply(ctx: SqlBoyContext, config?: unknown): void {
       describeColumns,
       describeSchema,
       tableDetails: gateway,
+      health: () => inspectDbxTools(ctx, resolved.serverName),
+      desktopHandoff: gateway,
       config: runnerConfig,
     }),
     'dsh-sqlboy: HTTP routes',

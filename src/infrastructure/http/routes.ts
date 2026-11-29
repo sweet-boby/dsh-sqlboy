@@ -15,20 +15,24 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { DescribeTableCommand } from '../../application/ports.js'
+import { GatewayError, type DescribeTableCommand } from '../../application/ports.js'
 import type { DbxSqlGateway } from '../dbx/dbx-sql-gateway.js'
 import { parseReference } from '../../domain/sql-table.js'
+import { normalizeSql } from '../../domain/sql-source.js'
+import { classifySql, isReadOnlyKind } from '../../domain/statement.js'
 import type { SqlFailure } from '../../domain/result-set.js'
 import type { DescribeColumns } from '../../application/describe-columns.js'
 import type { DescribeSchema } from '../../application/describe-schema.js'
 import type { ExecuteSql } from '../../application/execute-sql.js'
 import type { ListTargets } from '../../application/list-targets.js'
 import {
-  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, SCHEMA_PATH, TABLE_DETAILS_PATH, TOKEN_HEADER,
+  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, HEALTH_PATH,
+  OPEN_IN_DBX_PATH, OPEN_TABLE_IN_DBX_PATH, SCHEMA_PATH, TABLE_DETAILS_PATH, TOKEN_HEADER,
 } from '../../wire.js'
 import type {
-  ColumnsPayload, ColumnsRequestBody, ConnectionsPayload, DatabasesPayload, ExecutePayload,
-  ExecuteRequestBody, RunnerConfig, SchemaPayload, SchemaRequestBody, TableDetailsPart, TableDetailsPayload,
+  ActionPayload, ColumnsPayload, ColumnsRequestBody, ConnectionsPayload, DatabasesPayload, ExecutePayload,
+  ExecuteRequestBody, HealthPayload, OpenInDbxRequest, RunnerConfig, SchemaPayload, SchemaRequestBody,
+  TableDetailsPart, TableDetailsPayload,
 } from '../../wire.js'
 
 /** Largest request body this route accepts, in bytes. */
@@ -64,6 +68,10 @@ export interface RouteDeps {
   /** Catalog lookup that feeds the editor's completion list. */
   readonly describeSchema: DescribeSchema
   readonly tableDetails: Pick<DbxSqlGateway, 'describeTable' | 'readTableDdl'>
+  /** Optional Host readiness inspector for /health. */
+  readonly health?: () => HealthPayload
+  /** Optional DBX desktop UI handoff actions. */
+  readonly desktopHandoff?: Pick<DbxSqlGateway, 'executeAndShow' | 'openTable'>
   /** Bootstrap facts, including the request token. */
   readonly config: RunnerConfig
 }
@@ -78,6 +86,84 @@ export function registerRoutes(deps: RouteDeps): () => void {
     deps.server.register({ kind: 'exact', path: CONFIG_PATH, handler: (req, res) => {
       if (!allowMethod(req, res, ['GET', 'HEAD'])) return
       writeJson(res, 200, deps.config, req.method === 'HEAD')
+    } }),
+    deps.server.register({ kind: 'exact', path: HEALTH_PATH, handler: (req, res) => {
+      if (!allowMethod(req, res, ['GET'])) return
+      if (!authorized(req, deps.config.token)) return deny(res)
+      const payload: HealthPayload = deps.health?.() ?? {
+        ok: true,
+        toolsService: true,
+        serverName: deps.config.serverName,
+        registeredTools: [],
+        missingCoreTools: [],
+        desktopHandoffAvailable: deps.desktopHandoff !== undefined,
+      }
+      writeJson(res, 200, payload)
+    } }),
+    deps.server.register({ kind: 'exact', path: OPEN_IN_DBX_PATH, handler: (req, res) => {
+      if (!allowMethod(req, res, ['POST'])) return
+      if (!authorized(req, deps.config.token) || !sameOrigin(req)) return deny(res)
+      void withCancellation(res, async signal => {
+        if (deps.desktopHandoff === undefined) {
+          writeFailure(res, 502, { code: 'tool-unavailable', detail: 'dbx_execute_and_show' })
+          return
+        }
+        let body: OpenInDbxRequest
+        try {
+          body = parseOpenInDbxBody(await readBody(req))
+        } catch (error) {
+          writeFailure(res, 400, { code: 'gateway-error', detail: error instanceof Error ? error.message : '' })
+          return
+        }
+        const sql = normalizeSql(body.sql)
+        if (sql.length === 0) {
+          writeFailure(res, 400, { code: 'empty-sql', detail: '' })
+          return
+        }
+        const info = classifySql(sql)
+        if (deps.config.readOnly && !isReadOnlyKind(info.kind)) {
+          writeFailure(res, 400, { code: 'read-only-blocked', detail: '' })
+          return
+        }
+        try {
+          const detail = await deps.desktopHandoff.executeAndShow({ sql, connectionId: body.connectionId, database: body.database }, signal)
+          const payload: ActionPayload = { ok: true, detail }
+          writeJson(res, 200, payload)
+        } catch (error) {
+          writeFailure(res, 502, toRouteFailure(error))
+        }
+      })
+    } }),
+    deps.server.register({ kind: 'exact', path: OPEN_TABLE_IN_DBX_PATH, handler: (req, res) => {
+      if (!allowMethod(req, res, ['POST'])) return
+      if (!authorized(req, deps.config.token) || !sameOrigin(req)) return deny(res)
+      void withCancellation(res, async signal => {
+        if (deps.desktopHandoff === undefined) {
+          writeFailure(res, 502, { code: 'tool-unavailable', detail: 'dbx_open_table' })
+          return
+        }
+        let command: DescribeTableCommand
+        try {
+          const body: unknown = JSON.parse(await readBody(req))
+          if (typeof body !== 'object' || body === null) throw new Error('expected a JSON object')
+          const { connectionId, database, table: name } = body as Record<string, unknown>
+          if (typeof connectionId !== 'string' || connectionId.length === 0) throw new Error('connectionId is required')
+          if (database !== null && typeof database !== 'string') throw new Error('database must be a string or null')
+          const table = typeof name === 'string' ? parseReference(name) : null
+          if (table === null) throw new Error('one valid table identifier is required')
+          command = { connectionId, database, table }
+        } catch (error) {
+          writeFailure(res, 400, { code: 'gateway-error', detail: error instanceof Error ? error.message : '' })
+          return
+        }
+        try {
+          const detail = await deps.desktopHandoff.openTable(command, signal)
+          const payload: ActionPayload = { ok: true, detail }
+          writeJson(res, 200, payload)
+        } catch (error) {
+          writeFailure(res, 502, toRouteFailure(error))
+        }
+      })
     } }),
     deps.server.register({ kind: 'exact', path: CONNECTIONS_PATH, handler: (req, res) => {
       if (!allowMethod(req, res, ['GET'])) return
@@ -318,6 +404,25 @@ function parseSchemaBody(text: string): SchemaRequestBody {
     }
   }
   return { connectionId, database, tables: Array.isArray(tables) ? tables as string[] : [] }
+}
+
+/** Validate the open-in-dbx body at the HTTP boundary. */
+function parseOpenInDbxBody(text: string): OpenInDbxRequest {
+  const parsed: unknown = JSON.parse(text)
+  if (typeof parsed !== 'object' || parsed === null) throw new Error('expected a JSON object')
+  const record = parsed as Record<string, unknown>
+  const { sql, connectionId, database } = record
+  if (typeof sql !== 'string' || sql.length === 0) throw new Error('sql must be a non-empty string')
+  if (typeof connectionId !== 'string' || connectionId.length === 0) throw new Error('connectionId is required')
+  if (database !== null && typeof database !== 'string') throw new Error('database must be a string or null')
+  return { sql, connectionId, database }
+}
+
+/** Reduce a route exception to a classified failure. */
+function toRouteFailure(error: unknown): SqlFailure {
+  if (error instanceof GatewayError) return { code: error.code, detail: error.message }
+  if (error instanceof Error) return { code: 'gateway-error', detail: error.message }
+  return { code: 'gateway-error', detail: String(error) }
 }
 
 /** Write one classified failure. */

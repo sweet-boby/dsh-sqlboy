@@ -1,20 +1,29 @@
 /**
- * One column header, and the menu it opens.
+ * Column header cell, DBX-style local value filter popover, and vertical
+ * column context menu.
  *
- * The structure follows DBX's DataGridColumnHeader: the column name on the
- * first line with its key badge, the declared type below it, then the comment;
- * a key badge, sort and filter indicators sit next to the name. Clicking opens
- * a menu holding the catalog facts and the actions.
- *
- * Values only come in; the caller owns popover placement, clipboard writes, and
- * re-rendering.
+ * Interaction mirrors DBX's DataGridColumnHeader + DataGridColumnFilterPopover:
+ * - Left-clicking the header cycles sort (Shift+click for multi-column sort).
+ * - Clicking the funnel button opens a focused local value filter popover with
+ *   text & count-predicate search (`>1`, `=1`, `>=N`), sortable Value/Count
+ *   headers, clickable rows, and a single Clear / Cancel / Apply footer.
+ * - Right-clicking the header opens a clean vertical column context menu with
+ *   column metadata, sort/pin/hide, value & condition filter shortcuts, and
+ *   copy actions.
  *
  * @module dsh-sqlboy/client/grid-header
  */
 
 import type { ColumnMeta } from '../domain/column-meta.js'
-import type { SortDirection, SortState } from './grid-view.js'
-import type { CopyKey } from './i18n.js'
+import {
+  filterDistinctValues,
+  sortDistinctValues,
+  type DistinctSortBy,
+  type DistinctSummary,
+  type FilterOperator,
+  type SortDirection,
+} from './grid-view.js'
+import { fill, type CopyKey } from './i18n.js'
 
 /** Active copy table. */
 export type Copy = Record<CopyKey, string>
@@ -25,25 +34,67 @@ const MIN_WIDTH = 64
 /** Widest a column may be dragged. */
 const MAX_WIDTH = 640
 
+/** Ordered list of filter operators paired with their localized dictionary keys. */
+export const FILTER_OPERATORS: readonly { readonly value: FilterOperator; readonly key: CopyKey }[] = [
+  { value: 'eq', key: 'opEq' },
+  { value: 'neq', key: 'opNeq' },
+  { value: 'contains', key: 'opContains' },
+  { value: 'not_contains', key: 'opNotContains' },
+  { value: 'starts_with', key: 'opStartsWith' },
+  { value: 'ends_with', key: 'opEndsWith' },
+  { value: 'gt', key: 'opGt' },
+  { value: 'gte', key: 'opGte' },
+  { value: 'lt', key: 'opLt' },
+  { value: 'lte', key: 'opLte' },
+  { value: 'between', key: 'opBetween' },
+  { value: 'in', key: 'opIn' },
+  { value: 'is_null', key: 'opIsNull' },
+  { value: 'not_null', key: 'opNotNull' },
+  { value: 'regex', key: 'opRegex' },
+]
+
+/** Sort rank display info for one column. */
+export interface HeaderSortRank {
+  readonly direction: SortDirection
+  readonly priority: number
+  readonly total: number
+}
+
 /** What the panel supplies when building a header. */
 export interface HeaderDeps {
   /** Active copy table. */
   readonly copy: Copy
   /** Whether the type and comment lines are shown. */
   readonly infoLines: boolean
-  /** Active ordering. */
-  readonly sort: SortState | null
+  /** Active ordering for this column, or null. */
+  readonly sortRank: HeaderSortRank | null
   /** Whether the view filters on this column. */
   readonly filtered: boolean
+  /** Whether this column is pinned to the left edge. */
+  readonly pinned: boolean
+  /** Sticky left offset in px when pinned. */
+  readonly stickyLeft?: number | undefined
   /** Column width in pixels, already resolved by the panel. */
   readonly width: number
   readonly dateToggle: { readonly active: boolean; readonly zone: string; readonly run: () => void } | undefined
   /**
-   * The reader asked for this column's menu.
+   * The reader clicked the header to cycle sort.
+   * @param index - column index.
+   * @param multi - Shift key held for multi-column sort.
+   */
+  readonly onSortToggle: (index: number, multi: boolean) => void
+  /**
+   * The reader clicked the funnel button to open the local value filter popover.
+   * @param index - column index.
+   * @param anchor - element to place the popover against.
+   */
+  readonly onOpenValueFilter: (index: number, anchor: HTMLElement) => void
+  /**
+   * The reader right-clicked the header to open the column context menu.
    * @param index - column index.
    * @param anchor - element to place the menu against.
    */
-  readonly onOpen: (index: number, anchor: HTMLElement) => void
+  readonly onContextMenu: (index: number, anchor: HTMLElement) => void
   /**
    * The reader dragged this column's edge, or asked it to fit.
    * @param index - column index.
@@ -73,16 +124,30 @@ export function buildHeaderCell(
   cell.setAttribute('role', 'columnheader')
   if (deps.infoLines && meta !== undefined) cell.dataset.info = 'true'
   if (deps.filtered) cell.dataset.filtered = 'true'
+  if (deps.pinned) {
+    cell.dataset.pinned = 'true'
+    if (deps.stickyLeft !== undefined) cell.style.left = String(deps.stickyLeft) + 'px'
+  }
   setWidth(cell, deps.width)
+
+  const headRow = document.createElement('div')
+  headRow.className = 'dsb-th-row'
 
   const main = document.createElement('button')
   main.type = 'button'
   main.className = 'dsb-th-main'
   main.title = hoverText(columnName, meta, d)
-  main.setAttribute('aria-label', d.columnMenuTitle + ': ' + columnName)
+  main.setAttribute('aria-label', columnName + ' · ' + d.sortMultiHint)
 
   const top = document.createElement('span')
   top.className = 'dsb-th-top'
+  if (deps.pinned) {
+    const pin = document.createElement('span')
+    pin.className = 'dsb-th-pin'
+    pin.textContent = '\u25C8'
+    pin.title = d.pinColumn
+    top.append(pin)
+  }
   const name = document.createElement('span')
   name.className = 'dsb-th-name'
   name.textContent = columnName
@@ -94,19 +159,13 @@ export function buildHeaderCell(
     key.title = d.columnPrimary
     top.append(key)
   }
-  if (deps.sort !== null && deps.sort.index === index) {
+  if (deps.sortRank !== null) {
     const arrow = document.createElement('span')
     arrow.className = 'dsb-th-sort'
-    arrow.textContent = deps.sort.direction === 'asc' ? '\u2191' : '\u2193'
-    arrow.title = deps.sort.direction === 'asc' ? d.sortAsc : d.sortDesc
+    const glyph = deps.sortRank.direction === 'asc' ? '\u2191' : '\u2193'
+    arrow.textContent = deps.sortRank.total > 1 ? glyph + String(deps.sortRank.priority) : glyph
+    arrow.title = deps.sortRank.direction === 'asc' ? d.sortAsc : d.sortDesc
     top.append(arrow)
-  }
-  if (deps.filtered) {
-    const dot = document.createElement('span')
-    dot.className = 'dsb-th-filter'
-    dot.textContent = '\u25CF'
-    dot.title = d.filterColumn
-    top.append(dot)
   }
   main.append(top)
 
@@ -114,8 +173,31 @@ export function buildHeaderCell(
     if (meta.type.length > 0) main.append(line('dsb-th-type', meta.type))
     if (meta.comment.length > 0) main.append(line('dsb-th-comment', meta.comment))
   }
-  main.addEventListener('click', () => { deps.onOpen(index, cell) })
-  cell.append(main)
+  main.addEventListener('click', event => { deps.onSortToggle(index, event.shiftKey) })
+  main.addEventListener('contextmenu', event => {
+    event.preventDefault()
+    deps.onContextMenu(index, cell)
+  })
+  headRow.append(main)
+
+  const filterBtn = document.createElement('button')
+  filterBtn.type = 'button'
+  filterBtn.className = 'dsb-th-menu-btn dsb-th-filter'
+  if (deps.filtered) filterBtn.dataset.filtered = 'true'
+  filterBtn.title = d.openValueFilter + ': ' + columnName
+  filterBtn.setAttribute('aria-label', d.openValueFilter + ': ' + columnName)
+  filterBtn.innerHTML = '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2 3h12l-4.6 5.2v4.3l-2.8 1.2V8.2L2 3z"/></svg>'
+  filterBtn.addEventListener('click', event => {
+    event.stopPropagation()
+    deps.onOpenValueFilter(index, filterBtn)
+  })
+  filterBtn.addEventListener('contextmenu', event => {
+    event.preventDefault()
+    event.stopPropagation()
+    deps.onContextMenu(index, cell)
+  })
+  headRow.append(filterBtn)
+  cell.append(headRow)
 
   const date = deps.dateToggle
   if (date !== undefined) {
@@ -166,13 +248,13 @@ function line(className: string, text: string): HTMLElement {
 
 /** Hover text for the header: name plus whatever the catalog added. */
 function hoverText(columnName: string, meta: ColumnMeta | undefined, d: Copy): string {
-  if (meta === undefined) return columnName + '\n' + d.columnInfo + '\uFF1A' + d.columnMenuTitle
+  if (meta === undefined) return columnName + '\n' + d.sortMultiHint
   const parts = [columnName]
   if (meta.type.length > 0) parts.push(meta.type)
   if (meta.comment.length > 0) parts.push(meta.comment)
   parts.push(d.columnNullable + ': ' + (meta.nullable === null ? '?' : meta.nullable ? d.yes : d.no))
   parts.push(d.columnSource + ': ' + meta.table)
-  return parts.join(' · ')
+  return parts.join(' · ') + '\n' + d.sortMultiHint
 }
 
 /** Drag the right edge to widen, double-click to fit the content. */
@@ -214,145 +296,449 @@ function setWidth(element: HTMLElement, width: number): void {
   element.style.maxWidth = width > 0 ? String(width) + 'px' : ''
 }
 
-/** What the column menu calls back into the panel. */
-export interface ColumnMenuHandlers {
-  /** Copy the column name. */
-  readonly onCopyName: () => void
-  /** Copy this column's values. */
-  readonly onCopyValues: () => void
-  /** Copy this column's comment. */
-  readonly onCopyComment: () => void
-  /**
-   * Order by this column, or clear the order.
-   * @param direction - chosen direction, or null to clear.
-   */
-  readonly onSort: (direction: SortDirection | null) => void
-  /**
-   * Filter on this column, or clear the filter.
-   * @param text - needle, or null to clear.
-   */
-  readonly onFilter: (text: string | null) => void
-  /** Hide this column. */
-  readonly onHide: () => void
-  /** Show every hidden column. */
-  readonly onShowAll: () => void
+/** Options supplied to buildColumnValueFilterPopover. */
+export interface ColumnValueFilterOptions {
+  readonly columnName: string
+  readonly distinct: DistinctSummary
+  /** Existing selected values for this column, or undefined when no value filter is active. */
+  readonly activeValues: readonly (string | null)[] | undefined
+  readonly copy: Copy
+  readonly onApply: (values: readonly (string | null)[] | null) => void
+  readonly onClear: () => void
+  readonly onCancel: () => void
+}
+
+/** Result from buildColumnValueFilterPopover: root element + initial focus target. */
+export interface ValueFilterPopoverHandle {
+  readonly element: HTMLElement
+  readonly focusInput: () => void
 }
 
 /**
- * Build the menu one column opens: catalog facts first, then the actions, then
- * the filter box.
- * @param columnName - column the menu belongs to.
- * @param meta - catalog entry the name resolved to, or undefined.
- * @param sort - active ordering, so the menu can mark the current one.
- * @param filtered - whether the active filter reads this column.
- * @param activeFilter - current filter text, so the box starts filled.
- * @param copy - active copy table.
- * @param handlers - callbacks into the panel.
- * @returns the menu content.
+ * Build the focused DBX-style local column value filter popover:
+ * - Centered column title bar
+ * - Search bar supporting text & count predicates (`>1`, `=1`, `>=N`) + `>1`/`=1` quick pills
+ * - Sortable 3-column header (`[checkbox] | 值 ↕ | 数量 ↕`)
+ * - Scrollable value checklist with clickable rows and right-aligned counts
+ * - Clean 3-button footer (`清除` | `取消` `应用`)
+ * @param options - column name, cross-filtered distinct values, current selection, copy, and callbacks.
+ * @returns root popover element and input focus helper.
  */
-export function buildColumnMenu(
-  columnName: string,
-  meta: ColumnMeta | undefined,
-  sort: SortState | null,
-  filtered: boolean,
-  activeFilter: string,
-  copy: Copy,
-  handlers: ColumnMenuHandlers,
-): HTMLElement {
-  const d = copy
-  const menu = document.createElement('div')
-  menu.className = 'dsb-menu'
+export function buildColumnValueFilterPopover(options: ColumnValueFilterOptions): ValueFilterPopoverHandle {
+  const { columnName, distinct, activeValues, copy: d } = options
+  const hasExistingFilter = activeValues !== undefined
+  const selected = new Set<string | null>(
+    hasExistingFilter ? activeValues : distinct.items.map(item => item.value),
+  )
 
-  const grid = document.createElement('dl')
-  grid.className = 'dsb-menu-info'
-  grid.append(term(d.columnName), fact(columnName, { label: d.copy, title: d.copyColumnName, run: handlers.onCopyName }))
-  if (meta !== undefined) {
-    if (meta.type.length > 0) grid.append(term(d.columnType), fact(meta.type))
-    if (meta.comment.length > 0) {
-      grid.append(term(d.columnComment), fact(meta.comment, { label: d.copy, title: d.copyColumnComment, run: handlers.onCopyComment }))
+  let sortBy: DistinctSortBy = 'value'
+  let sortDir: SortDirection = 'asc'
+
+  const root = document.createElement('div')
+  root.className = 'dsb-vf'
+
+  // 1. Centered column title header
+  const head = document.createElement('div')
+  head.className = 'dsb-vf-head'
+  const title = document.createElement('span')
+  title.className = 'dsb-vf-title'
+  title.textContent = columnName
+  title.title = columnName
+  const summaryBadge = document.createElement('span')
+  summaryBadge.className = 'dsb-vf-summary'
+  head.append(title, summaryBadge)
+
+  // 2. Search input + >1 / =1 quick count-filter pills
+  const searchRow = document.createElement('div')
+  searchRow.className = 'dsb-vf-search-row'
+
+  const searchBox = document.createElement('div')
+  searchBox.className = 'dsb-vf-search-box'
+
+  const searchIcon = document.createElement('span')
+  searchIcon.className = 'dsb-vf-search-icon'
+  searchIcon.setAttribute('aria-hidden', 'true')
+  searchIcon.innerHTML = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14" stroke-linecap="round"/></svg>'
+
+  const searchInput = document.createElement('input')
+  searchInput.type = 'text'
+  searchInput.className = 'dsb-vf-search-input'
+  searchInput.placeholder = d.searchValueOrCount
+  searchInput.setAttribute('aria-label', d.searchValueOrCount)
+  searchInput.autocomplete = 'off'
+  searchInput.spellcheck = false
+
+  const clearSearchBtn = document.createElement('button')
+  clearSearchBtn.type = 'button'
+  clearSearchBtn.className = 'dsb-vf-search-clear'
+  clearSearchBtn.textContent = '×'
+  clearSearchBtn.title = d.clear
+  clearSearchBtn.setAttribute('aria-label', d.clear)
+  clearSearchBtn.hidden = true
+
+  searchBox.append(searchIcon, searchInput, clearSearchBtn)
+
+  const dupPill = document.createElement('button')
+  dupPill.type = 'button'
+  dupPill.className = 'dsb-vf-pill'
+  dupPill.textContent = '>1'
+  dupPill.title = d.duplicatesOnly
+  dupPill.setAttribute('aria-label', d.duplicatesOnly)
+
+  const uniqPill = document.createElement('button')
+  uniqPill.type = 'button'
+  uniqPill.className = 'dsb-vf-pill'
+  uniqPill.textContent = '=1'
+  uniqPill.title = d.uniqueOnly
+  uniqPill.setAttribute('aria-label', d.uniqueOnly)
+
+  searchRow.append(searchBox, dupPill, uniqPill)
+
+  // 3. Sortable 3-column list header: [select-all] [值 ↕] [数量 ↕]
+  const colsHead = document.createElement('div')
+  colsHead.className = 'dsb-vf-cols'
+
+  const selectAllCb = document.createElement('input')
+  selectAllCb.type = 'checkbox'
+  selectAllCb.className = 'dsb-vf-cb'
+  selectAllCb.setAttribute('aria-label', d.selectAll)
+
+  const sortValueBtn = document.createElement('button')
+  sortValueBtn.type = 'button'
+  sortValueBtn.className = 'dsb-vf-col-btn dsb-vf-col-val'
+
+  const sortCountBtn = document.createElement('button')
+  sortCountBtn.type = 'button'
+  sortCountBtn.className = 'dsb-vf-col-btn dsb-vf-col-cnt'
+
+  colsHead.append(selectAllCb, sortValueBtn, sortCountBtn)
+
+  // 4. Scrollable value list
+  const list = document.createElement('div')
+  list.className = 'dsb-vf-list'
+
+  // 5. Clean 3-button footer: Clear (left) | Cancel + Apply (right)
+  const footer = document.createElement('div')
+  footer.className = 'dsb-vf-footer'
+
+  const clearBtn = document.createElement('button')
+  clearBtn.type = 'button'
+  clearBtn.className = 'dsb-vf-btn dsb-vf-btn-ghost'
+  clearBtn.textContent = d.clear
+
+  const rightBtns = document.createElement('div')
+  rightBtns.className = 'dsb-vf-footer-right'
+
+  const cancelBtn = document.createElement('button')
+  cancelBtn.type = 'button'
+  cancelBtn.className = 'dsb-vf-btn dsb-vf-btn-secondary'
+  cancelBtn.textContent = d.cancel
+
+  const applyBtn = document.createElement('button')
+  applyBtn.type = 'button'
+  applyBtn.className = 'dsb-vf-btn dsb-vf-btn-primary'
+  applyBtn.textContent = d.filterApply
+
+  rightBtns.append(cancelBtn, applyBtn)
+  footer.append(clearBtn, rightBtns)
+
+  root.append(head, searchRow, colsHead, list, footer)
+
+  const currentVisible = (): ReturnType<typeof sortDistinctValues> => {
+    const filtered = filterDistinctValues(distinct.items, searchInput.value)
+    return sortDistinctValues(filtered, sortBy, sortDir)
+  }
+
+  const effectiveSelectedValues = (): (string | null)[] => {
+    const hasQuery = searchInput.value.trim().length > 0
+    const pool = hasQuery ? currentVisible() : distinct.items
+    return pool.filter(item => selected.has(item.value)).map(item => item.value)
+  }
+
+  const syncHeaderAndFooter = (visible: readonly { readonly value: string | null; readonly count: number }[]): void => {
+    const trimmed = searchInput.value.trim()
+    clearSearchBtn.hidden = searchInput.value.length === 0
+    dupPill.dataset.active = String(trimmed === '>1')
+    uniqPill.dataset.active = String(trimmed === '=1')
+
+    const valGlyph = sortBy === 'value' ? (sortDir === 'asc' ? ' \u2191' : ' \u2193') : ' \u2195'
+    const cntGlyph = sortBy === 'count' ? (sortDir === 'asc' ? ' \u2191' : ' \u2193') : ' \u2195'
+    sortValueBtn.textContent = d.valueColumnLabel + valGlyph
+    sortValueBtn.dataset.active = String(sortBy === 'value')
+    sortCountBtn.textContent = d.countColumnLabel + cntGlyph
+    sortCountBtn.dataset.active = String(sortBy === 'count')
+
+    let checkedVisible = 0
+    for (const item of visible) {
+      if (selected.has(item.value)) checkedVisible += 1
     }
-    if (meta.nullable !== null) grid.append(term(d.columnNullable), fact(meta.nullable ? d.yes : d.no))
-    grid.append(term(d.columnPrimary), fact(meta.primaryKey ? d.yes : d.no))
-    grid.append(term(d.columnSource), fact(meta.table))
+    selectAllCb.disabled = visible.length === 0
+    selectAllCb.checked = visible.length > 0 && checkedVisible === visible.length
+    selectAllCb.indeterminate = checkedVisible > 0 && checkedVisible < visible.length
+
+    const poolTotal = trimmed.length > 0 ? visible.length : distinct.items.length
+    const effective = effectiveSelectedValues()
+    summaryBadge.textContent = fill(d.selectedCount, {
+      selected: String(effective.length),
+      total: String(poolTotal),
+    })
+
+    const isAllUnfiltered = trimmed.length === 0 && effective.length === distinct.items.length && !distinct.truncated
+    clearBtn.disabled = !hasExistingFilter && isAllUnfiltered
+    applyBtn.disabled = effective.length === 0
   }
-  menu.append(grid)
 
-  const actions = document.createElement('div')
-  actions.className = 'dsb-menu-actions'
-  actions.append(action(d.copyColumnName, handlers.onCopyName))
-  actions.append(action(d.copyColumnValues, handlers.onCopyValues))
-  actions.append(action(d.sortAsc, () => { handlers.onSort('asc') }, sort !== null && sort.direction === 'asc'))
-  actions.append(action(d.sortDesc, () => { handlers.onSort('desc') }, sort !== null && sort.direction === 'desc'))
-  if (sort !== null) actions.append(action(d.sortClear, () => { handlers.onSort(null) }))
-  actions.append(action(d.hideColumn, handlers.onHide))
-  actions.append(action(d.showAllColumns, handlers.onShowAll))
-  menu.append(actions)
+  const renderList = (): void => {
+    const visible = currentVisible()
+    syncHeaderAndFooter(visible)
+    list.replaceChildren()
 
-  const box = document.createElement('div')
-  box.className = 'dsb-menu-filter'
-  const input = document.createElement('input')
-  input.type = 'search'
-  input.className = 'dsb-input'
-  input.placeholder = d.filterColumn
-  input.value = filtered ? activeFilter : ''
-  input.setAttribute('aria-label', d.filterColumn)
-  const apply = document.createElement('button')
-  apply.type = 'button'
-  apply.className = 'dsb-action'
-  apply.textContent = d.filterApply
-  apply.addEventListener('click', () => { handlers.onFilter(input.value) })
-  input.addEventListener('keydown', event => {
-    const keyboard = event as KeyboardEvent
-    if (keyboard.key !== 'Enter') return
-    keyboard.preventDefault()
-    handlers.onFilter(input.value)
+    if (visible.length === 0) {
+      const empty = document.createElement('div')
+      empty.className = 'dsb-vf-empty'
+      empty.textContent = d.noValues
+      list.append(empty)
+      return
+    }
+
+    const fragment = document.createDocumentFragment()
+    for (const item of visible) {
+      const row = document.createElement('div')
+      row.className = 'dsb-vf-item'
+      if (item.count === 0) row.dataset.zero = 'true'
+
+      const cb = document.createElement('input')
+      cb.type = 'checkbox'
+      cb.className = 'dsb-vf-cb'
+      cb.checked = selected.has(item.value)
+      cb.tabIndex = -1
+
+      const label = document.createElement('span')
+      label.className = item.value === null || item.value === ''
+        ? 'dsb-vf-label dsb-null'
+        : 'dsb-vf-label'
+      label.textContent = item.value === null
+        ? 'NULL'
+        : item.value === ''
+          ? d.emptyStringLabel
+          : item.value
+      label.title = item.value === null ? 'NULL' : item.value
+
+      const count = document.createElement('span')
+      count.className = 'dsb-vf-count'
+      count.textContent = String(item.count)
+
+      const toggleRow = (): void => {
+        const nextChecked = !selected.has(item.value)
+        if (nextChecked) selected.add(item.value)
+        else selected.delete(item.value)
+        cb.checked = nextChecked
+        syncHeaderAndFooter(currentVisible())
+      }
+
+      row.addEventListener('click', event => {
+        if (event.target === cb) return
+        toggleRow()
+      })
+      cb.addEventListener('change', () => {
+        if (cb.checked) selected.add(item.value)
+        else selected.delete(item.value)
+        syncHeaderAndFooter(currentVisible())
+      })
+
+      row.append(cb, label, count)
+      fragment.append(row)
+    }
+    list.append(fragment)
+  }
+
+  const commitApply = (): void => {
+    const effective = effectiveSelectedValues()
+    if (effective.length === 0) return
+    const hasQuery = searchInput.value.trim().length > 0
+    if (!hasQuery && effective.length === distinct.items.length && !distinct.truncated) {
+      options.onApply(null)
+    } else {
+      options.onApply(effective)
+    }
+  }
+
+  searchInput.addEventListener('input', renderList)
+  searchInput.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      commitApply()
+    }
   })
-  box.append(input, apply)
-  if (filtered) {
-    const clear = document.createElement('button')
-    clear.type = 'button'
-    clear.className = 'dsb-action'
-    clear.textContent = d.filterClear
-    clear.addEventListener('click', () => { handlers.onFilter(null) })
-    box.append(clear)
+
+  clearSearchBtn.addEventListener('click', () => {
+    searchInput.value = ''
+    renderList()
+    searchInput.focus()
+  })
+
+  dupPill.addEventListener('click', () => {
+    searchInput.value = searchInput.value.trim() === '>1' ? '' : '>1'
+    renderList()
+    searchInput.focus()
+  })
+
+  uniqPill.addEventListener('click', () => {
+    searchInput.value = searchInput.value.trim() === '=1' ? '' : '=1'
+    renderList()
+    searchInput.focus()
+  })
+
+  selectAllCb.addEventListener('change', () => {
+    const visible = currentVisible()
+    for (const item of visible) {
+      if (selectAllCb.checked) selected.add(item.value)
+      else selected.delete(item.value)
+    }
+    renderList()
+  })
+
+  sortValueBtn.addEventListener('click', () => {
+    if (sortBy === 'value') sortDir = sortDir === 'asc' ? 'desc' : 'asc'
+    else {
+      sortBy = 'value'
+      sortDir = 'asc'
+    }
+    renderList()
+  })
+
+  sortCountBtn.addEventListener('click', () => {
+    if (sortBy === 'count') sortDir = sortDir === 'desc' ? 'asc' : 'desc'
+    else {
+      sortBy = 'count'
+      sortDir = 'desc'
+    }
+    renderList()
+  })
+
+  clearBtn.addEventListener('click', () => { options.onClear() })
+  cancelBtn.addEventListener('click', () => { options.onCancel() })
+  applyBtn.addEventListener('click', commitApply)
+
+  renderList()
+
+  return {
+    element: root,
+    focusInput: () => { searchInput.focus() },
   }
-  menu.append(box)
+}
+
+/** Handlers for the right-click vertical column context menu. */
+export interface ColumnContextMenuHandlers {
+  readonly onSort: (direction: SortDirection | null) => void
+  readonly onOpenValueFilter: () => void
+  readonly onOpenConditionFilter: () => void
+  readonly onClearColumnFilter: () => void
+  readonly onPinToggle: () => void
+  readonly onHide: () => void
+  readonly onShowAll: () => void
+  readonly onCopyName: () => void
+  readonly onCopyComment: () => void
+  readonly onCopyValues: () => void
+  readonly onCopyInList: () => void
+}
+
+/** Options supplied to buildColumnContextMenu. */
+export interface ColumnContextMenuOptions {
+  readonly columnName: string
+  readonly meta: ColumnMeta | undefined
+  readonly sortRank: HeaderSortRank | null
+  readonly filtered: boolean
+  readonly pinned: boolean
+  readonly hasHiddenColumns: boolean
+  readonly copy: Copy
+  readonly handlers: ColumnContextMenuHandlers
+}
+
+/**
+ * Build the clean vertical right-click column context menu (DBX parity).
+ * @param options - column metadata, current sort/filter/pin flags, copy, and handlers.
+ * @returns the context menu container element.
+ */
+export function buildColumnContextMenu(options: ColumnContextMenuOptions): HTMLElement {
+  const { columnName, meta, sortRank, filtered, pinned, hasHiddenColumns, copy: d, handlers } = options
+  const menu = document.createElement('div')
+  menu.className = 'dsb-ctx-menu dsb-col-ctx'
+
+  // Compact metadata header
+  const metaHeader = document.createElement('div')
+  metaHeader.className = 'dsb-col-ctx-head'
+  const nameRow = document.createElement('div')
+  nameRow.className = 'dsb-col-ctx-name-row'
+  const nameEl = document.createElement('strong')
+  nameEl.className = 'dsb-col-ctx-name'
+  nameEl.textContent = columnName
+  nameRow.append(nameEl)
+  if (meta !== undefined && meta.primaryKey) {
+    const pk = document.createElement('span')
+    pk.className = 'dsb-th-key'
+    pk.textContent = 'PK'
+    nameRow.append(pk)
+  }
+  metaHeader.append(nameRow)
+  if (meta !== undefined) {
+    const detailParts: string[] = []
+    if (meta.type.length > 0) detailParts.push(meta.type)
+    if (meta.nullable !== null) detailParts.push(meta.nullable ? 'NULL' : 'NOT NULL')
+    if (meta.table.length > 0) detailParts.push(meta.table)
+    if (detailParts.length > 0) {
+      const sub = document.createElement('div')
+      sub.className = 'dsb-col-ctx-sub'
+      sub.textContent = detailParts.join(' · ')
+      metaHeader.append(sub)
+    }
+    if (meta.comment.length > 0) {
+      const comment = document.createElement('div')
+      comment.className = 'dsb-col-ctx-comment'
+      comment.textContent = meta.comment
+      metaHeader.append(comment)
+    }
+  }
+  menu.append(metaHeader)
+
+  const addItem = (label: string, run: () => void, active = false): void => {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'dsb-ctx-item'
+    if (active) btn.dataset.active = 'true'
+    btn.textContent = label
+    btn.addEventListener('click', run)
+    menu.append(btn)
+  }
+
+  const addSep = (): void => {
+    const sep = document.createElement('div')
+    sep.className = 'dsb-ctx-sep'
+    menu.append(sep)
+  }
+
+  addSep()
+  addItem(d.sortAsc, () => { handlers.onSort('asc') }, sortRank?.direction === 'asc')
+  addItem(d.sortDesc, () => { handlers.onSort('desc') }, sortRank?.direction === 'desc')
+  if (sortRank !== null) addItem(d.sortClear, () => { handlers.onSort(null) })
+
+  addSep()
+  addItem(d.valueFilterAction, handlers.onOpenValueFilter)
+  addItem(d.addConditionAction, handlers.onOpenConditionFilter)
+  if (filtered) addItem(d.clearColumnFilter, handlers.onClearColumnFilter)
+
+  addSep()
+  addItem(pinned ? d.unpinColumn : d.pinColumn, handlers.onPinToggle, pinned)
+  addItem(d.hideColumn, handlers.onHide)
+  if (hasHiddenColumns) addItem(d.showAllColumns, handlers.onShowAll)
+
+  addSep()
+  addItem(d.copyColumnName, handlers.onCopyName)
+  if (meta !== undefined && meta.comment.length > 0) {
+    addItem(d.copyColumnComment, handlers.onCopyComment)
+  }
+  addItem(d.copyColumnValues, handlers.onCopyValues)
+  addItem(d.copyColumnIn, handlers.onCopyInList)
+
   return menu
-}
-
-/** One definition-list term. */
-function term(text: string): HTMLElement {
-  const dt = document.createElement('dt')
-  dt.textContent = text
-  return dt
-}
-
-/** One definition-list value, optionally with a copy button. */
-function fact(text: string, copy?: { readonly label: string; readonly title: string; readonly run: () => void }): HTMLElement {
-  const dd = document.createElement('dd')
-  const value = document.createElement('span')
-  value.textContent = text
-  dd.append(value)
-  if (copy !== undefined) {
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.className = 'dsb-action dsb-copy-mini'
-    button.textContent = copy.label
-    button.title = copy.title
-    button.setAttribute('aria-label', copy.title)
-    button.addEventListener('click', copy.run)
-    dd.append(button)
-  }
-  return dd
-}
-
-/** One menu action. */
-function action(label: string, run: () => void, active = false): HTMLButtonElement {
-  const button = document.createElement('button')
-  button.type = 'button'
-  button.className = 'dsb-menu-action'
-  button.textContent = label
-  if (active) button.dataset.active = 'true'
-  button.addEventListener('click', run)
-  return button
 }

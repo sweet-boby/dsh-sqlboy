@@ -4,6 +4,12 @@ import type { ConnectionTarget } from '../domain/result-set.js'
 import type { GridCopy } from './grid.js'
 import { SearchablePicker } from './searchable-picker.js'
 
+/** Connection or database loading failure surfaced inline on the card. */
+export interface CardBannerError {
+  readonly headline: string
+  readonly detail: string
+}
+
 /** Render-ready state and actions for one conversation SQL card. */
 export interface CardViewProps {
   readonly copy: GridCopy['dictionary']
@@ -27,17 +33,27 @@ export interface CardViewProps {
   readonly chip: string
   readonly chipHint: string
   readonly refused: boolean
+  readonly maxRows?: number | undefined
+  readonly rowLimitOptions?: readonly number[] | undefined
+  readonly connectionError?: CardBannerError | null | undefined
+  readonly databaseError?: string | null | undefined
+  readonly dbxStatus?: 'idle' | 'busy' | 'ok' | 'error' | undefined
   onShortcut(event: KeyboardEvent): void
   onRun(): void
   onMode(open: boolean): void
   onRevert(): void
   onConnection(id: string): void
   onDatabase(name: string): void
+  onRefreshConnections?(): void
+  onMaxRows?(limit: number): void
+  onOpenInDbx?(): void
 }
 
 /** The edit surface, run controls, and result mount follow the host’s original fence. */
 export function CardView({ copy: d, ...p }: CardViewProps) {
   const run = p.busy ? d.cancel : p.selected ? d.runSelection : d.run
+  const rowLimits = p.rowLimitOptions ?? []
+  const bannerError = p.connectionError ?? (p.databaseError ? { headline: d.databaseLoadFailed, detail: p.databaseError } : null)
   const toolbar = (
     <div className="dsb-bar" onKeyDown={event => { p.onShortcut(event.nativeEvent) }}>
       <div className="dsb-run-controls">
@@ -67,23 +83,52 @@ export function CardView({ copy: d, ...p }: CardViewProps) {
           items={p.loadingDatabases ? [] : [{ value: '', label: d.defaultDatabase, showOnlyWithoutSearch: true },
             ...p.databases.map(name => ({ value: name, label: name }))]}
           disabled={p.busy || p.loadingDatabases || p.databases.length === 0} onChange={p.onDatabase} />
+        {p.onRefreshConnections !== undefined ? <button type="button" className="dsb-action dsb-refresh-btn"
+          disabled={p.busy || p.loadingTargets} title={d.refreshConnections} aria-label={d.refreshConnections}
+          data-loading={p.loadingTargets ? 'true' : undefined} onClick={p.onRefreshConnections}>
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6">
+            <path d="M13.2 8a5.2 5.2 0 1 1-1.4-3.6M13.2 2.8v2.6h-2.6" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button> : null}
+        {p.onMaxRows !== undefined && p.maxRows !== undefined && rowLimits.length > 0 ? <select
+          className="dsb-select dsb-limit-select" aria-label={d.rowLimit} title={d.rowLimit}
+          value={String(p.maxRows)} disabled={p.busy} onChange={event => {
+            const parsed = Number(event.currentTarget.value)
+            if (Number.isInteger(parsed) && parsed > 0) p.onMaxRows?.(parsed)
+          }}>
+          {rowLimits.map(limit => <option key={limit} value={String(limit)}>{String(limit)} {d.rows}</option>)}
+        </select> : null}
+        {p.onOpenInDbx !== undefined && p.connection !== '' && !p.refused ? <button type="button" className="dsb-action dsb-dbx-btn"
+          disabled={p.busy || p.dbxStatus === 'busy'} title={d.openInDbx} onClick={p.onOpenInDbx}>
+          {p.dbxStatus === 'ok' ? d.openedInDbx : d.openInDbx}
+        </button> : null}
       </div>
-      <span className="dsb-chip" data-tone={p.refused ? 'warn' : undefined} title={p.chipHint}>{p.chip}</span>
+      <span className="dsb-chip" data-tone={p.refused || p.dbxStatus === 'error' ? 'warn' : undefined} title={p.chipHint}>
+        {p.dbxStatus === 'error' ? d.openInDbxFailed : p.chip}
+      </span>
     </div>
   )
   return <>
     <section className="dsb-editor" aria-label={d.editorLabel} hidden={!p.open}>
       <div className="dsb-editor-head">
         <span className="dsb-editor-lang">{p.label}</span>
+        {p.open ? toolbar : null}
         {p.modified ? <span className="dsb-editor-badge">{d.modified}</span> : null}
         <span className="dsb-shortcuts">{d.editorHint}</span>
-        {p.open ? toolbar : null}
         {p.modified ? <button type="button" className="dsb-action" title={d.revertHint} onClick={p.onRevert}>{d.revert}</button> : null}
       </div>
       <div className="dsb-editor-cm" ref={p.editorHost} />
       {p.catalogHint ? <div className="dsb-editor-catalog-hint" role="status">{d.completionNeedsDatabase}</div> : null}
     </section>
     {!p.open ? p.originalToolbar ? createPortal(toolbar, p.originalToolbar) : toolbar : null}
+    {bannerError !== null ? <div className="dsb-conn-error" role="alert">
+      <strong>{bannerError.headline}</strong>
+      {bannerError.detail ? <span>{bannerError.detail}</span> : null}
+      {p.onRefreshConnections !== undefined ? <button type="button" className="dsb-action dsb-retry-btn"
+        disabled={p.loadingTargets || p.loadingDatabases} onClick={p.onRefreshConnections}>
+        {p.loadingTargets || p.loadingDatabases ? d.reconnecting : d.retry}
+      </button> : null}
+    </div> : null}
     <div ref={p.resultHost} />
   </>
 }
