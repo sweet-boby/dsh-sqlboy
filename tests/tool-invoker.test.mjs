@@ -127,3 +127,68 @@ test('inspectDbxTools reports core and desktop tool readiness accurately', () =>
   assert.equal(healthy.desktopHandoffAvailable, true)
   assert.equal(healthy.registeredTools.length, 6)
 })
+
+test('uses DSH 0.3.0+ batch execute({ calls }) when composable registry methods are present', async () => {
+  let received = null
+  const host = {
+    get(key) {
+      if (key !== 'tools') return undefined
+      return {
+        get: name => (name === 'mcp__dbx__dbx_list_connections' ? {} : undefined),
+        getAll: () => [],
+        setRoot: () => () => {},
+        setHosts: () => () => {},
+        include: () => () => {},
+        guard: () => () => {},
+        async execute(input) {
+          received = input
+          const callId = input.calls[0].id
+          return {
+            results: [{
+              callId,
+              result: { isError: false, content: [{ type: 'text', text: '| id | name |\n|---|---|\n| db1 | staging |' }] },
+            }],
+          }
+        },
+      }
+    },
+  }
+  const invoker = createToolInvoker(host)
+  const outcome = await invoker.call({
+    name: 'mcp__dbx__dbx_list_connections',
+    arguments: {},
+    signal: signal(),
+  })
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.text, '| id | name |\n|---|---|\n| db1 | staging |')
+  assert.equal(Array.isArray(received.calls), true)
+  assert.equal(received.calls[0].type, 'tool_call')
+  assert.equal(received.calls[0].name, 'mcp__dbx__dbx_list_connections')
+  assert.deepEqual(JSON.parse(received.calls[0].arguments), {})
+})
+
+test('handles tools.get() throwing ToolRegistryUnavailableError cleanly in invoker and inspectDbxTools', async () => {
+  const host = {
+    get(key) {
+      if (key !== 'tools') return undefined
+      return {
+        get() {
+          throw new Error('The selected tool registry is unavailable')
+        },
+        setRoot: () => () => {},
+        execute: async () => ({ results: [] }),
+      }
+    },
+  }
+  const health = inspectDbxTools(host, 'dbx')
+  assert.equal(health.ok, false)
+  assert.equal(health.toolsService, true)
+  assert.equal(health.missingCoreTools.length, 5)
+  assert.equal(health.desktopHandoffAvailable, false)
+
+  const invoker = createToolInvoker(host)
+  assert.deepEqual(
+    await invoker.call({ name: 'mcp__dbx__dbx_list_connections', arguments: {}, signal: signal() }),
+    { ok: false, code: 'tool-unavailable', detail: 'mcp__dbx__dbx_list_connections' },
+  )
+})

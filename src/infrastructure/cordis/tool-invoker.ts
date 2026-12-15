@@ -2,8 +2,10 @@
  * Adapter over the DSH tool registry: the only place in this plugin that knows a
  * tool call is a cordis service call. Everything above talks to {@link ToolInvoker}.
  *
- * Supports both DSH 0.2.2+ batch execution (`execute({ calls, signal })`) and
- * legacy single-call execution (`execute({ name, arguments, callId, signal })`).
+ * Supports DSH 0.3.0+ composable registry batch execution (`execute({ calls, signal })`
+ * detected via `setRoot`/`setHosts`/`include`/`guard`), DSH 0.2.2+ batch execution
+ * (`setExecutor`/`executable`), and legacy single-call execution
+ * (`execute({ name, arguments, callId, signal })`).
  *
  * Failures carry a code plus text that already came from outside this plugin (a
  * tool name, a driver error), never a composed sentence: the card owns copy.
@@ -52,13 +54,21 @@ export interface HostToolRuntime {
    * @returns the tool definition, or undefined when it is not registered.
    */
   get(name: string): unknown
+  /** Optional batch-era method indicating DSH 0.3.0+ composable ToolsService. */
+  setRoot?(registry: unknown): unknown
+  /** Optional batch-era method indicating DSH 0.3.0+ composable ToolsService. */
+  setHosts?(registry: unknown): unknown
+  /** Optional batch-era method indicating DSH 0.3.0+ composable ToolsService. */
+  include?(registry: unknown): unknown
+  /** Optional batch-era method indicating DSH 0.3.0+ composable ToolsService. */
+  guard?(guard: unknown): unknown
   /** Optional batch-era method indicating DSH 0.2.2+ ToolsService. */
   executable?(name: string): unknown
   /** Optional batch-era method indicating DSH 0.2.2+ ToolsService. */
   setExecutor?(executor: unknown): unknown
   /**
    * Dispatch one call (or a single-element batch) through the Host policy pipeline.
-   * @param input - batch input (DSH 0.2.2+) or single-call input (legacy).
+   * @param input - batch input (DSH 0.2.2+ / 0.3.0+) or single-call input (legacy).
    * @returns the Host projection of the result.
    */
   execute(input: HostToolBatchInput | HostToolSingleInput): Promise<HostToolBatchResult | HostToolResult>
@@ -123,13 +133,13 @@ export function inspectDbxTools(host: ToolInvokerHost, serverName: string): Heal
   const missingCoreTools: string[] = []
   for (const raw of CORE_DBX_TOOLS) {
     const full = prefix + raw
-    if (tools.get(full) !== undefined) registeredTools.push(full)
+    if (safeGetTool(tools, full) !== undefined) registeredTools.push(full)
     else missingCoreTools.push(full)
   }
   let desktopCount = 0
   for (const raw of DESKTOP_DBX_TOOLS) {
     const full = prefix + raw
-    if (tools.get(full) !== undefined) {
+    if (safeGetTool(tools, full) !== undefined) {
       registeredTools.push(full)
       desktopCount += 1
     }
@@ -155,12 +165,18 @@ export function createToolInvoker(host: ToolInvokerHost): ToolInvoker {
       const runtime = host.get('tools')
       if (runtime === undefined) return { ok: false, code: 'tool-unavailable', detail: 'tools' }
       const tools = runtime as HostToolRuntime
-      if (tools.get(request.name) === undefined) {
+      if (safeGetTool(tools, request.name) === undefined) {
         return { ok: false, code: 'tool-unavailable', detail: request.name }
       }
       callSequence += 1
       const callId = 'dsh-sqlboy-' + String(callSequence)
-      const batchMode = typeof tools.setExecutor === 'function' || typeof tools.executable === 'function'
+      const batchMode =
+        typeof tools.setRoot === 'function' ||
+        typeof tools.setHosts === 'function' ||
+        typeof tools.include === 'function' ||
+        typeof tools.guard === 'function' ||
+        typeof tools.setExecutor === 'function' ||
+        typeof tools.executable === 'function'
       try {
         const raw = batchMode
           ? await tools.execute({
@@ -195,6 +211,15 @@ export function createToolInvoker(host: ToolInvokerHost): ToolInvoker {
         return { ok: false, code: 'gateway-error', detail: unwrapErrorMessage(error) }
       }
     },
+  }
+}
+
+/** Look up one tool safely when a registry has no selected root yet (DSH 0.3.0+). */
+function safeGetTool(tools: HostToolRuntime, name: string): unknown {
+  try {
+    return tools.get(name)
+  } catch {
+    return undefined
   }
 }
 
