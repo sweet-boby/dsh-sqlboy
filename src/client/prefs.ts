@@ -9,19 +9,31 @@
  * @module dsh-sqlboy/client/prefs
  */
 
+import { isSlsConnectionId } from '../domain/sls-query.js'
+
 /** Storage key holding the connection-id to database map. */
 const STORAGE_KEY = 'dsh-sqlboy/databases'
 const CONNECTION_KEY = 'dsh-sqlboy/connection'
+const SLS_CONNECTION_KEY = 'dsh-sqlboy/sls-connection'
+const SLS_TIME_RANGE_KEY = 'dsh-sqlboy/sls-time-range'
 
 /** Most connections remembered; older entries fall off. */
 const MAX_ENTRIES = 40
 
 /** Remembered database choices. */
 export interface DatabasePrefs {
-  /** @returns The last explicitly selected connection. */
+  /** @returns The last explicitly selected DBX connection. */
   lastConnection(): string | null
   /** @param connectionId - the connection selected in the picker. */
   setConnection(connectionId: string): void
+  /** @returns The last explicitly selected SLS project connection id. */
+  lastSlsConnection(): string | null
+  /** @param connectionId - the SLS project connection id selected in the picker. */
+  setSlsConnection(connectionId: string): void
+  /** @returns The last explicitly selected SLS time range. */
+  lastTimeRange(): string | null
+  /** @param timeRange - the SLS time range string. */
+  setTimeRange(timeRange: string): void
   /**
    * Remember the selected connection and its database together.
    * @param connectionId - selected connection.
@@ -72,22 +84,40 @@ export function createDatabasePrefs(storage: Storage | undefined): DatabasePrefs
       // A full or blocked store only costs the memory, never the run.
     }
   }
-  const setConnection = (connectionId: string): void => {
+  const writeKey = (key: string, value: string): void => {
     try {
-      storage?.setItem(CONNECTION_KEY, connectionId)
+      storage?.setItem(key, value)
     } catch {
       // Storage may be disabled; the picker still works for this page.
     }
   }
+  const readKey = (key: string): string | null => {
+    try {
+      return storage?.getItem(key) ?? null
+    } catch {
+      return null
+    }
+  }
+  const setConnection = (connectionId: string): void => {
+    writeKey(isSlsConnectionId(connectionId) ? SLS_CONNECTION_KEY : CONNECTION_KEY, connectionId)
+  }
   return {
     lastConnection() {
-      try {
-        return storage?.getItem(CONNECTION_KEY) ?? null
-      } catch {
-        return null
-      }
+      return readKey(CONNECTION_KEY)
     },
     setConnection,
+    lastSlsConnection() {
+      return readKey(SLS_CONNECTION_KEY)
+    },
+    setSlsConnection(connectionId: string): void {
+      writeKey(SLS_CONNECTION_KEY, connectionId)
+    },
+    lastTimeRange() {
+      return readKey(SLS_TIME_RANGE_KEY)
+    },
+    setTimeRange(timeRange: string): void {
+      writeKey(SLS_TIME_RANGE_KEY, timeRange)
+    },
     setTarget(connectionId, database) {
       setConnection(connectionId)
       writeAll([...read().filter(([id]) => id !== connectionId), [connectionId, database]])

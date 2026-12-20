@@ -43,7 +43,7 @@ test('nothing sampled still leaves room for the name', () => {
 })
 
 test('declared numeric types align right', () => {
-  for (const type of ['bigint(20)', 'int(11)', 'tinyint(1)', 'decimal(12,2)', 'double', 'year']) {
+  for (const type of ['bigint(20)', 'int(11)', 'tinyint(1)', 'long', 'decimal(12,2)', 'double', 'year']) {
     assert.equal(isNumericType(type), true, type)
   }
   for (const type of ['varchar(32)', 'datetime', 'text', 'json', '']) {

@@ -46,6 +46,12 @@ export interface ExecuteCommand {
   readonly database: string | null
   /** Row ceiling for this run. */
   readonly maxRows: number
+  /** Optional SLS time-range expression. */
+  readonly timeRange?: string | null | undefined
+  /** Optional SLS log topic filter. */
+  readonly topic?: string | null | undefined
+  /** Optional SLS Dedicated SQL flag. */
+  readonly powerSql?: boolean | null | undefined
 }
 
 /** One table listing: which connection, which database. */
@@ -78,6 +84,8 @@ export interface GatewayResult {
   /** Cells the transport cut at its character window. */
   readonly truncatedCells: number
   readonly messages: readonly string[]
+  /** Column metadata returned directly by the gateway (e.g. SLS SQL column types). */
+  readonly columnMeta?: readonly ColumnMeta[] | undefined
 }
 
 /** The database port: whatever can list connections, list databases, and run SQL. */

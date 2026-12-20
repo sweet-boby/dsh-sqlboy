@@ -47,6 +47,13 @@ export interface RunnerConfig {
   readonly defaultConnectionId: string | null
   /** Database preselected in the card, when configured. */
   readonly defaultDatabase: string | null
+  /** Aliyun SLS defaults advertised to the card. */
+  readonly sls?: {
+    readonly enabled: boolean
+    readonly defaultProject: string | null
+    readonly defaultLogstore: string | null
+    readonly defaultTimeRange: string
+  } | undefined
 }
 
 /** Connections response. */
@@ -119,6 +126,12 @@ export interface ExecuteRequestBody {
   readonly database: string | null
   /** Row ceiling chosen by the card, or null for the runner default. */
   readonly maxRows: number | null
+  /** Optional SLS time-range expression (e.g. `last_1h` or `now-2h~now`). */
+  readonly timeRange?: string | null | undefined
+  /** Optional SLS log topic filter. */
+  readonly topic?: string | null | undefined
+  /** Optional SLS Dedicated SQL (`--power-sql`) flag. */
+  readonly powerSql?: boolean | null | undefined
 }
 
 /** Read-only metadata for one table selected from a query result. */
@@ -151,6 +164,11 @@ export interface HealthPayload {
   readonly registeredTools: readonly string[]
   readonly missingCoreTools: readonly string[]
   readonly desktopHandoffAvailable: boolean
+  readonly sls?: {
+    readonly enabled: boolean
+    readonly available: boolean
+    readonly cliPath: string | null
+  } | undefined
 }
 
 /** Request body for running SQL inside the DBX desktop application. */

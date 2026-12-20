@@ -31,3 +31,11 @@ test('an unlabelled block is guessed from its content', () => {
 test('an empty block never becomes a runner', () => {
   assert.equal(decideFenceLanguage('sql', ''), null)
 })
+
+test('SLS labels and unlabelled SLS queries are recognized', () => {
+  assert.equal(decideFenceLanguage('sls', '* | select count(*) as cnt'), 'sls')
+  assert.equal(decideFenceLanguage('sls-sql', 'level:ERROR | stats count(*)'), 'sls-sql')
+  assert.equal(decideFenceLanguage('spl', "* | where status >= 500"), 'spl')
+  assert.equal(decideFenceLanguage(null, '* | select count(*) as cnt'), 'sls')
+  assert.equal(decideFenceLanguage('python', '* | select count(*) as cnt'), null)
+})

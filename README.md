@@ -218,7 +218,7 @@ varchar(32)            ← 类型
 ## 安装
 
 ```sh
-dsh plugin --profile web add /Users/staff/myProject/dsh-sqlboy
+dsh plugin --profile web add /path/to/dsh-sqlboy
 ```
 
 这会做三件事：把包加进 profile 的 `dependencies`（`link:`，改代码后重新 `npm run build` 即可生效）、
@@ -253,12 +253,40 @@ dsh plugin --profile web remove dsh-sqlboy
     columnMetadata: true   # 关掉就不查列类型/注释，也不调 describe_table
     defaultConnectionId: null
     defaultDatabase: null
+    sls:
+      enabled: true
+      cliPath: null          # 为空时自动查找 PATH 及 /opt/homebrew/bin 等目录
+      profile: null          # 可选，传给 aliyun --profile
+      region: null           # 可选，留空时跨区域发现所有 Project
+      defaultProject: null
+      defaultLogstore: null
+      defaultTimeRange: last_1h
+      timeoutMs: 60000
 ```
+
+## 阿里云 SLS 日志与 SQL/SPL 分析
+
+插件同时支持通过本机 `aliyun sls` CLI（需要已安装 `aliyun-cli-sls` 插件）执行阿里云日志服务查询与分析：
+
+- **识别语言标签**：`sls`、`sls-sql`、`slssql`、`aliyun-sls`、`spl`，以及无标签但符合 SLS 语法的查询（如 `* | select ...`、`level:ERROR | stats ...`）。
+- **连接与库映射**：下拉列表里的「连接」同时包含 DBX 连接与 SLS Project（`sls:<region>:<project>`）；选中 SLS Project 后，「数据库」切换为 **Logstore** 选择器，并出现 **时间范围** 下拉框（`last_15m` / `last_1h` / `last_6h` / `last_24h` / `last_3d` / `last_7d` / `today` / `yesterday` / 自定义）。
+- **可选头部指令**：在代码块顶部写 `--` 或 `#` 注释指令，可在执行前自动剥离注释并预选目标：
+
+```sls
+-- project: example-project
+-- logstore: app-logs
+-- time-range: last_1h
+* | select __time__, count(*) as cnt group by __time__ order by __time__ desc limit 50
+```
+
+- **支持的指令**：`project`、`logstore`、`region`、`time-range`、`from` / `to`、`topic`、`power-sql`。
+- **执行模式**：自动识别 `sql`（分析 SQL / `set session mode=scan;`）、`spl`（管道 SPL）和 `search`（全文/条件检索，自动传 `--reverse=true` 和 `--line` 上限）。
+- **隔离降级**：DBX 不可用不影响 SLS，未安装 `aliyun` CLI 不影响 DBX。
 
 ## 开发
 
 ```sh
-cd /Users/staff/myProject/dsh-sqlboy
+cd /path/to/dsh-sqlboy
 npm install          # esbuild + typescript
 npm run build        # lib/index.js（Host，逐文件 ESM）+ lib/client.js（浏览器，ModuleLoader 包装）
 npm test             # node --test：115 个用例（见下）
@@ -291,8 +319,11 @@ npm run build        # 改完源码重新构建（profile 是 link: 安装，构
 | `statement.test.mjs` | 语句分类（`WITH … INSERT` 是写、注释剥离、多语句计数） |
 | `format.test.mjs` | TSV / JSON / Markdown / VALUES 四种复制格式，含 NULL、含 `|`、含 tab、含引号、超宽行 |
 | `i18n.test.mjs` | 字典选择、模板填充、失败文案只由 code 决定、`1046/1146` 提示 |
-| `prefs.test.mjs` | 库选择记忆：按连接存取、上限、JSON 损坏、存储被拒、无存储 |
-| `detect.test.mjs` | 代码块判定：SQL 标签、别的语言标签不劫持、无标签时按内容嗅探 |
+| `prefs.test.mjs` | 库选择记忆：按连接存取、上限、JSON 损坏、存储被拒、无存储、SLS 项目与时间范围独立记忆 |
+| `detect.test.mjs` | 代码块判定：SQL/SLS 标签、别的语言标签不劫持、无标签时按内容嗅探 |
+| `sls-query.test.mjs` | SLS 连接 ID 编解码、语言标签、头部指令解析与注释剥离、`sql`/`spl`/`search` 模式识别与启发式嗅探 |
+| `sls-gateway.test.mjs` | SLS Project/Logstore/索引/查询 JSON 解析、合成字段过滤、错误提取、CLI `--flag=value` 参数、跨区域与 `list-all` 回退 |
+| `composite-gateway.test.mjs` | DBX + SLS 组合路由、单侧失败容忍、SLS 禁止 DBX 桌面端 handoff |
 
 浏览器界面可以不启动 DSH 单独看：`harness/index.html` 用桩 `fetch` 喂真实结构的数据
 （包含成功 / 多语句选中 / 200 行长表 / 失败 / 非 SQL）。先运行 `npm run build -- --harness` 生成本地 React 加载器，再 `open harness/index.html`。

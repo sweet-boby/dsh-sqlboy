@@ -279,6 +279,9 @@ export function registerRoutes(deps: RouteDeps): () => void {
             connectionId: body.connectionId,
             database: body.database,
             maxRows: body.maxRows,
+            ...(body.timeRange !== undefined ? { timeRange: body.timeRange } : {}),
+            ...(body.topic !== undefined ? { topic: body.topic } : {}),
+            ...(body.powerSql !== undefined ? { powerSql: body.powerSql } : {}),
           },
           signal,
         )
@@ -370,12 +373,29 @@ function parseExecuteBody(text: string): ExecuteRequestBody {
   const parsed: unknown = JSON.parse(text)
   if (typeof parsed !== 'object' || parsed === null) throw new Error('expected a JSON object')
   const record = parsed as Record<string, unknown>
-  const { sql, connectionId, database, maxRows } = record
+  const { sql, connectionId, database, maxRows, timeRange, topic, powerSql } = record
   if (typeof sql !== 'string' || sql.length === 0) throw new Error('sql must be a non-empty string')
   if (typeof connectionId !== 'string' || connectionId.length === 0) throw new Error('connectionId is required')
   if (database !== null && typeof database !== 'string') throw new Error('database must be a string or null')
   if (maxRows !== null && typeof maxRows !== 'number') throw new Error('maxRows must be a number or null')
-  return { sql, connectionId, database, maxRows }
+  if (timeRange !== undefined && timeRange !== null && typeof timeRange !== 'string') {
+    throw new Error('timeRange must be a string or null')
+  }
+  if (topic !== undefined && topic !== null && typeof topic !== 'string') {
+    throw new Error('topic must be a string or null')
+  }
+  if (powerSql !== undefined && powerSql !== null && typeof powerSql !== 'boolean') {
+    throw new Error('powerSql must be a boolean or null')
+  }
+  return {
+    sql,
+    connectionId,
+    database,
+    maxRows,
+    ...(timeRange !== undefined ? { timeRange } : {}),
+    ...(topic !== undefined ? { topic } : {}),
+    ...(powerSql !== undefined ? { powerSql } : {}),
+  }
 }
 
 /** Validate the columns body at the HTTP boundary. */

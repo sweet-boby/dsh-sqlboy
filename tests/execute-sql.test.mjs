@@ -76,3 +76,30 @@ test('maps a gateway failure onto a classified outcome', async () => {
   assert.equal(outcome.failure.code, 'gateway-error')
   assert.equal(outcome.failure.detail, 'boom')
 })
+
+test('allows SLS search, SPL, and scan-mode SQL under readOnly and forwards SLS options', async () => {
+  const gateway = fakeGateway()
+  const run = new ExecuteSql(gateway, POLICY)
+  const outcome = await run.run({
+    sql: '-- project: p\n* | set session mode=scan; SELECT count(*) as c',
+    connectionId: 'sls:cn-beijing:p',
+    database: 'app-logs',
+    maxRows: 50,
+    timeRange: 'last_6h',
+    topic: 'api',
+    powerSql: true,
+  }, new AbortController().signal)
+  assert.equal(outcome.ok, true)
+  assert.equal(gateway.calls[0].timeRange, 'last_6h')
+  assert.equal(gateway.calls[0].topic, 'api')
+  assert.equal(gateway.calls[0].powerSql, true)
+
+  const commentOnly = await run.run({
+    sql: '-- only a directive',
+    connectionId: 'sls:cn-beijing:p',
+    database: 'app-logs',
+    maxRows: 50,
+  }, new AbortController().signal)
+  assert.equal(commentOnly.ok, false)
+  assert.equal(commentOnly.failure.code, 'empty-sql')
+})

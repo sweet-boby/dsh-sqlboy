@@ -83,3 +83,15 @@ test('no storage at all is tolerated', () => {
   prefs.set('c1', 'genesis')
   assert.equal(prefs.get('c1'), undefined)
 })
+
+test('SLS project and time-range preferences stay isolated from DBX connection memory', () => {
+  const storage = memoryStorage()
+  const prefs = createDatabasePrefs(storage)
+  prefs.setTarget('mysql-1', 'genesis')
+  prefs.setTarget('sls:cn-beijing:proj-a', 'app-logs')
+  prefs.setTimeRange('last_6h')
+  assert.equal(prefs.lastConnection(), 'mysql-1')
+  assert.equal(prefs.lastSlsConnection(), 'sls:cn-beijing:proj-a')
+  assert.equal(prefs.get('sls:cn-beijing:proj-a'), 'app-logs')
+  assert.equal(prefs.lastTimeRange(), 'last_6h')
+})

@@ -119,3 +119,14 @@ test('cancellation stops before the next lookup', async () => {
   )
   assert.equal(outcome.columns.length, 1)
 })
+
+test('SLS connections describe the selected logstore instead of extracting SQL table names', async () => {
+  const gateway = fakeGateway(command => [column('content', command.table.qualified)])
+  const outcome = await new DescribeColumns(gateway, policy).run(
+    { sql: '* | select count(*) as cnt', connectionId: 'sls:cn-beijing:proj', database: 'app-logs' },
+    signal(),
+  )
+  assert.deepEqual(gateway.asked.map(c => c.table.table), ['app-logs'])
+  assert.equal(outcome.attempted, 1)
+  assert.equal(outcome.columns[0].name, 'content')
+})

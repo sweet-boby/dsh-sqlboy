@@ -5,6 +5,8 @@
  * @module dsh-sqlboy/domain/result-set
  */
 
+import type { ColumnMeta } from './column-meta.js'
+
 /**
  * One rendered cell. Text is the only representation the DBX text transport
  * preserves, so the domain keeps nullness and nothing else.
@@ -34,6 +36,8 @@ export interface ResultSet {
   readonly truncatedCells: number
   /** Server messages (warnings, notices) attached to the response. */
   readonly messages: readonly string[]
+  /** Column metadata returned directly by the gateway (e.g. SLS SQL column types). */
+  readonly columnMeta?: readonly ColumnMeta[] | undefined
   /** Wall-clock round trip, measured by the application layer. */
   readonly elapsedMs: number
 }
@@ -82,4 +86,6 @@ export interface ConnectionTarget {
   readonly port: string | null
   /** Default database bound to the connection, when the transport reports one. */
   readonly database: string | null
+  /** Optional human-readable description (e.g. SLS project description). */
+  readonly description?: string | null | undefined
 }

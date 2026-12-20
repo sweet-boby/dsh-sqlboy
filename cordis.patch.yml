@@ -11,3 +11,13 @@
         maxRows: 100
         # Let DBX enforce its own SQL execution policy for every connection.
         readOnly: false
+        # Optional Aliyun SLS CLI integration (requires `aliyun` + `aliyun-cli-sls`).
+        sls:
+          enabled: true
+          # cliPath: /opt/homebrew/bin/aliyun
+          # profile: default
+          # region: cn-beijing
+          # defaultProject: null
+          # defaultLogstore: null
+          defaultTimeRange: last_1h
+          timeoutMs: 60000

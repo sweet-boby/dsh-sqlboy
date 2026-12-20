@@ -18,7 +18,9 @@ import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import { CardView } from './card-view.js'
 import type { CardBannerError } from './card-view.js'
+import type { ColumnMeta } from '../domain/column-meta.js'
 import type { ConnectionTarget } from '../domain/result-set.js'
+import { isSlsConnectionId, looksLikeSlsQuery, parseSlsQuery } from '../domain/sls-query.js'
 import { isDraftModified } from '../domain/sql-draft.js'
 import { buildPushdownSql } from '../domain/sql-pushdown.js'
 import type { PushdownSpec } from '../domain/sql-pushdown.js'
@@ -91,6 +93,7 @@ export class SqlCard {
   private databaseError: string | null = null
   private maxRows: number
   private readonly rowLimitOptions: readonly number[]
+  private timeRange: string
   private dbxStatus: 'idle' | 'busy' | 'ok' | 'error' = 'idle'
   private dbxTimer: number | null = null
   private baseRun: { readonly sql: string; readonly connectionId: string; readonly database: string | null } | null = null
@@ -118,6 +121,11 @@ export class SqlCard {
     const configuredLimit = Math.max(1, Math.min(1000, deps.config.maxRows || 100))
     this.maxRows = configuredLimit
     this.rowLimitOptions = Array.from(new Set([...BASE_ROW_LIMITS, configuredLimit])).sort((a, b) => a - b)
+    const parsedSls = parseSlsQuery(fence.sql)
+    const directiveRange = parsedSls.from !== null && parsedSls.to !== null
+      ? parsedSls.from + '~' + parsedSls.to
+      : parsedSls.timeRange
+    this.timeRange = directiveRange ?? this.databasePrefs.lastTimeRange() ?? deps.config.sls?.defaultTimeRange ?? 'last_1h'
     this.root = document.createElement('div')
     this.root.className = 'dsb-root dsb-card-body'
     this.root.dataset.dshSqlRunner = 'card'
@@ -179,10 +187,21 @@ export class SqlCard {
     this.originalButtons.update(this.fence.code, original, ranges, !this.canRunStatement())
     this.editor?.refreshRunButtons()
     const modified = isDraftModified(this.draft, this.sql)
-    const info = classifySql(this.effectiveSql())
-    const refused = this.deps.config.readOnly && info.kind !== 'read'
+    const isSls = this.isSlsTarget()
+    const effective = this.effectiveSql()
+    const slsInfo = isSls ? parseSlsQuery(effective) : null
+    const info = classifySql(effective)
+    const refused = !isSls && this.deps.config.readOnly && info.kind !== 'read'
     const statement = info.statements > 1 ? String(info.statements) + ' ' + d.statements : info.keyword || 'SQL'
-    const shortcutHint = this.selectionBlocked ? d.ambiguousSelection : this.selection === null && info.statements > 1 ? d.multiStatementHint : d.runHint
+    const slsChip = slsInfo === null
+      ? ''
+      : slsInfo.mode === 'sql' ? d.slsModeSql : slsInfo.mode === 'spl' ? d.slsModeSpl : d.slsModeSearch
+    const chip = this.selectionBlocked
+      ? d.ambiguousSelection
+      : isSls ? slsChip : statement + ' · ' + (this.deps.config.readOnly ? d.readOnly : d.writable)
+    const shortcutHint = this.selectionBlocked
+      ? d.ambiguousSelection
+      : !isSls && this.selection === null && info.statements > 1 ? d.multiStatementHint : d.runHint
     this.react.render(createElement(CardView, {
       copy: d,
       editorHost: this.bindEditor,
@@ -191,8 +210,8 @@ export class SqlCard {
       originalToolbar: this.toolbarMount.parentElement === null ? null : this.toolbarMount,
       open: this.open,
       modified,
-      catalogHint: this.open && this.deps.catalog.enabled && !this.loadingDatabases && target.connectionId !== '' && target.database === null,
-      label: this.fence.label ?? 'sql',
+      catalogHint: !isSls && this.open && this.deps.catalog.enabled && !this.loadingDatabases && target.connectionId !== '' && target.database === null,
+      label: this.fence.label ?? (isSls ? 'sls' : 'sql'),
       busy: this.controller !== null,
       selectionBlocked: this.selectionBlocked,
       loadingTargets: this.loadingTargets,
@@ -202,7 +221,7 @@ export class SqlCard {
       database: this.database,
       targets: this.targets,
       databases: this.databases,
-      chip: this.selectionBlocked ? d.ambiguousSelection : statement + ' · ' + (this.deps.config.readOnly ? d.readOnly : d.writable),
+      chip,
       chipHint: refused ? d.readOnlyBlocked : shortcutHint,
       refused: refused || this.selectionBlocked,
       maxRows: this.maxRows,
@@ -210,6 +229,8 @@ export class SqlCard {
       connectionError: this.connectionError,
       databaseError: this.databaseError,
       dbxStatus: this.dbxStatus,
+      isSls,
+      timeRange: this.timeRange,
       onShortcut: this.onShortcut,
       onRun: () => { void this.run() },
       onMode: open => { this.setMode(open) },
@@ -224,6 +245,11 @@ export class SqlCard {
         this.database = name
         this.databasePrefs.setTarget(this.connection, name || null)
         this.refreshEditorTarget()
+        this.render()
+      },
+      onTimeRange: range => {
+        this.timeRange = range
+        if (range.trim().length > 0) this.databasePrefs.setTimeRange(range.trim())
         this.render()
       },
       onRefreshConnections: () => { void this.manualRefreshConnections() },
@@ -289,17 +315,31 @@ export class SqlCard {
     this.root.remove()
   }
 
+  private isSlsTarget(id = this.connection): boolean {
+    return id.length > 0 ? isSlsConnectionId(id) : this.fence.isSls === true
+  }
+
   private effectiveSql(): string {
     return this.selection ?? (this.open ? this.draft ?? this.sql : this.sql)
   }
 
   private originalRanges(source: string): ReturnType<typeof statementRanges> {
-    if (this.originalRangeCache?.source !== source) this.originalRangeCache = { source, ranges: statementRanges(source) }
+    if (this.originalRangeCache?.source !== source) {
+      const ranges = (this.fence.isSls === true || looksLikeSlsQuery(source)) && source.trim().length > 0
+        ? [{ from: 0, start: 0, to: source.length }]
+        : statementRanges(source)
+      this.originalRangeCache = { source, ranges }
+    }
     return this.originalRangeCache.ranges
   }
 
   private ranges(source: string): ReturnType<typeof statementRanges> {
-    if (this.rangeCache?.source !== source) this.rangeCache = { source, ranges: statementRanges(source) }
+    if (this.rangeCache?.source !== source) {
+      const ranges = (this.isSlsTarget() || looksLikeSlsQuery(source)) && source.trim().length > 0
+        ? [{ from: 0, start: 0, to: source.length }]
+        : statementRanges(source)
+      this.rangeCache = { source, ranges }
+    }
     return this.rangeCache.ranges
   }
 
@@ -321,6 +361,7 @@ export class SqlCard {
 
   private canRunStatement(): boolean {
     return !this.disposed && this.controller === null && !this.loadingDatabases && this.connection !== ''
+      && !(this.isSlsTarget() && this.database === '')
   }
 
   /** Switch the SQL source without losing the draft or undo history. */
@@ -425,10 +466,30 @@ export class SqlCard {
     const previous = this.connection
     this.targets = payload.targets
     const keepCurrent = previous !== '' && this.targets.some(target => target.id === previous)
-    this.connection = keepCurrent
-      ? previous
-      : [this.databasePrefs.lastConnection(), this.deps.config.defaultConnectionId]
-          .find((id): id is string => this.targets.some(target => target.id === id)) ?? this.targets[0]?.id ?? ''
+    if (keepCurrent) {
+      this.connection = previous
+    } else {
+      const parsed = parseSlsQuery(this.sql)
+      const wantsSls = this.fence.isSls === true || parsed.project !== null || parsed.logstore !== null
+      if (wantsSls) {
+        const slsTargets = this.targets.filter(target => target.type === 'sls')
+        const directiveMatch = parsed.project === null
+          ? undefined
+          : slsTargets.find(target => target.name === parsed.project && (parsed.region === null || target.host === parsed.region))
+            ?? slsTargets.find(target => target.name === parsed.project)
+        const remembered = this.databasePrefs.lastSlsConnection()
+        const rememberedMatch = remembered === null ? undefined : slsTargets.find(target => target.id === remembered)
+        const defaultProject = this.deps.config.sls?.defaultProject ?? null
+        const defaultMatch = defaultProject === null ? undefined : slsTargets.find(target => target.name === defaultProject)
+        this.connection = directiveMatch?.id ?? rememberedMatch?.id ?? defaultMatch?.id ?? slsTargets[0]?.id ?? this.targets[0]?.id ?? ''
+      } else {
+        const remembered = this.databasePrefs.lastConnection()
+        const configured = this.deps.config.defaultConnectionId
+        const match = [remembered, configured]
+          .find((id): id is string => id !== null && this.targets.some(target => target.id === id))
+        this.connection = match ?? this.targets.find(target => target.type !== 'sls')?.id ?? this.targets[0]?.id ?? ''
+      }
+    }
     if (!keepCurrent || this.databases.length === 0 || this.databaseError !== null) {
       await this.refreshDatabases()
     } else {
@@ -487,8 +548,12 @@ export class SqlCard {
     this.refreshEditorTarget()
     this.render()
     if (connectionId === '') return
+    const isSls = this.isSlsTarget(connectionId)
+    const parsed = isSls ? parseSlsQuery(this.sql) : null
     const remembered = this.databasePrefs.get(connectionId)
-    const wanted = remembered === undefined ? this.deps.config.defaultDatabase : remembered
+    const wanted = isSls
+      ? parsed?.logstore ?? (remembered === undefined ? this.deps.config.sls?.defaultLogstore ?? null : remembered)
+      : remembered === undefined ? this.deps.config.defaultDatabase : remembered
     const payload = await listDatabases(connectionId).catch((error: unknown) => ({
       ok: false as const,
       failure: { code: 'gateway-error' as const, detail: error instanceof Error ? error.message : String(error) },
@@ -502,6 +567,7 @@ export class SqlCard {
       this.databases = wanted === null ? [] : [wanted]
     }
     if (wanted !== null && this.databases.includes(wanted)) this.database = wanted
+    else if (isSls && this.databases.length > 0) this.database = this.databases[0] ?? ''
     else if (wanted !== null && remembered !== undefined) this.databasePrefs.set(connectionId, null)
     this.loadingDatabases = false
     this.refreshEditorTarget()
@@ -531,6 +597,7 @@ export class SqlCard {
       return
     }
     if (this.disposed || this.loadingDatabases || this.connection === '') return
+    if (this.isSlsTarget() && this.database === '') return
     const connectionId = this.connection
     const selectionChanged = this.syncSelection()
     if (statement === undefined && this.selectionBlocked) {
@@ -564,26 +631,37 @@ export class SqlCard {
     this.render()
     this.panel.showBusy()
     const targetInfo = this.targets.find(target => target.id === connectionId)
+    const isSls = this.isSlsTarget(connectionId)
     try {
-      const payload = await executeSql({ sql, connectionId, database, maxRows: this.maxRows }, controller.signal)
+      const payload = await executeSql({
+        sql,
+        connectionId,
+        database,
+        maxRows: this.maxRows,
+        ...(isSls ? { timeRange: this.timeRange.trim() || null } : {}),
+      }, controller.signal)
       if (this.disposed) return
       if (controller.signal.aborted) {
         this.panel.showCancelled()
       } else if (payload.ok) {
+        const inlineMeta = payload.result.columnMeta ?? []
         this.panel.show(payload.result, {
           connectionId,
           database,
-          tables: extractTableRefs(meta.baseSql).map(table => table.qualified),
-          engine: targetInfo?.type ?? null,
+          tables: isSls ? (database ? [database] : []) : extractTableRefs(meta.baseSql).map(table => table.qualified),
+          engine: targetInfo?.type ?? (isSls ? 'sls' : null),
           baseSql: meta.baseSql,
           pushdownActive: meta.pushdownActive,
           page: meta.page,
           pageSize: meta.pageSize,
         })
+        if (inlineMeta.length > 0) {
+          this.panel.setColumnMeta(inlineMeta)
+        }
         if (this.deps.config.columnMetadata === undefined) {
           this.panel.setColumnMetaStale()
         } else if (this.deps.config.columnMetadata && payload.result.columns.length > 0) {
-          void this.enrich(meta.baseSql, connectionId, database)
+          void this.enrich(meta.baseSql, connectionId, database, inlineMeta)
         }
       } else {
         this.panel.showFailure(
@@ -609,14 +687,28 @@ export class SqlCard {
    * Ask the catalog for the column facts of the tables this statement names.
    * The rows are already on screen, so this never blocks or fails the run.
    */
-  private async enrich(sql: string, connectionId: string, database: string | null): Promise<void> {
+  private async enrich(
+    sql: string,
+    connectionId: string,
+    database: string | null,
+    inlineMeta: readonly ColumnMeta[] = [],
+  ): Promise<void> {
     const controller = new AbortController()
     this.catalog = controller
     try {
       const payload = await describeColumns({ sql, connectionId, database }, controller.signal)
       if (this.disposed || this.catalog !== controller) return
-      if (payload.ok) this.panel.setColumnMeta(payload.columns, payload.failures)
-      else this.panel.setColumnMetaFailure(payload.failure.detail)
+      if (payload.ok) {
+        if (inlineMeta.length > 0) {
+          const seen = new Set(inlineMeta.map(col => col.name.toLowerCase()))
+          const merged = [...inlineMeta, ...payload.columns.filter(col => !seen.has(col.name.toLowerCase()))]
+          this.panel.setColumnMeta(merged, payload.failures)
+        } else {
+          this.panel.setColumnMeta(payload.columns, payload.failures)
+        }
+      } else if (inlineMeta.length === 0) {
+        this.panel.setColumnMetaFailure(payload.failure.detail)
+      }
     } catch {
       // A catalog that cannot answer only costs the header its type lines.
     } finally {

@@ -16,10 +16,13 @@ import { ExecuteSql } from './application/execute-sql.js'
 import { DescribeSchema } from './application/describe-schema.js'
 import { ListTargets } from './application/list-targets.js'
 import { resolveConfig, MAX_ROWS_CEILING } from './config.js'
+import { CompositeSqlGateway } from './infrastructure/composite-sql-gateway.js'
 import { createToolInvoker, inspectDbxTools } from './infrastructure/cordis/tool-invoker.js'
 import { DbxSqlGateway } from './infrastructure/dbx/dbx-sql-gateway.js'
 import { registerRoutes } from './infrastructure/http/routes.js'
 import type { RouteServer } from './infrastructure/http/routes.js'
+import { createSlsCliRunner } from './infrastructure/sls/sls-cli-runner.js'
+import { SlsSqlGateway } from './infrastructure/sls/sls-sql-gateway.js'
 import type { RunnerConfig } from './wire.js'
 
 /**
@@ -64,7 +67,20 @@ export interface SqlBoyContext {
 export function apply(ctx: SqlBoyContext, config?: unknown): void {
   const resolved = resolveConfig(config)
   const invoker = createToolInvoker(ctx)
-  const gateway = new DbxSqlGateway({ invoker, serverName: resolved.serverName })
+  const dbx = new DbxSqlGateway({ invoker, serverName: resolved.serverName })
+  const slsRunner = resolved.sls.enabled
+    ? createSlsCliRunner({ cliPath: resolved.sls.cliPath, timeoutMs: resolved.sls.timeoutMs })
+    : null
+  const sls = slsRunner !== null
+    ? new SlsSqlGateway({
+      runner: slsRunner,
+      profile: resolved.sls.profile,
+      region: resolved.sls.region,
+      defaultTimeRange: resolved.sls.defaultTimeRange,
+    })
+    : null
+  const gateway = new CompositeSqlGateway({ dbx, sls })
+  const slsAvailable = slsRunner !== null && slsRunner.binary !== null
   const executeSql = new ExecuteSql(gateway, {
     readOnly: resolved.readOnly,
     maxRows: resolved.maxRows,
@@ -92,6 +108,12 @@ export function apply(ctx: SqlBoyContext, config?: unknown): void {
     completion: resolved.completion,
     defaultConnectionId: resolved.defaultConnectionId,
     defaultDatabase: resolved.defaultDatabase,
+    sls: {
+      enabled: resolved.sls.enabled,
+      defaultProject: resolved.sls.defaultProject,
+      defaultLogstore: resolved.sls.defaultLogstore,
+      defaultTimeRange: resolved.sls.defaultTimeRange,
+    },
   }
   ctx.effect(
     () => registerRoutes({
@@ -101,7 +123,18 @@ export function apply(ctx: SqlBoyContext, config?: unknown): void {
       describeColumns,
       describeSchema,
       tableDetails: gateway,
-      health: () => inspectDbxTools(ctx, resolved.serverName),
+      health: () => {
+        const dbxHealth = inspectDbxTools(ctx, resolved.serverName)
+        return {
+          ...dbxHealth,
+          ok: dbxHealth.ok || slsAvailable,
+          sls: {
+            enabled: resolved.sls.enabled,
+            available: slsAvailable,
+            cliPath: slsRunner?.binary ?? null,
+          },
+        }
+      },
       desktopHandoff: gateway,
       config: runnerConfig,
     }),

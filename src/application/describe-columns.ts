@@ -13,6 +13,7 @@
  */
 
 import type { ColumnMeta } from '../domain/column-meta.js'
+import { isSlsConnectionId } from '../domain/sls-query.js'
 import { extractTableRefs, type TableRef } from '../domain/sql-table.js'
 import { GatewayError, type SqlGateway } from './ports.js'
 
@@ -61,6 +62,16 @@ export class DescribeColumns {
   async run(command: DescribeColumnsCommand, signal: AbortSignal): Promise<DescribeOutcome> {
     const empty: DescribeOutcome = { columns: [], attempted: 0, failures: [] }
     if (!this.policy.enabled || command.connectionId.length === 0) return empty
+    if (isSlsConnectionId(command.connectionId)) {
+      if (command.database === null || command.database.length === 0) return empty
+      const table: TableRef = { schema: null, table: command.database, qualified: command.database }
+      const described = await this.describe(command, table, signal)
+      return {
+        columns: described.columns,
+        attempted: 1,
+        failures: described.failure.length > 0 ? [described.failure] : [],
+      }
+    }
     const refs = extractTableRefs(command.sql, this.policy.maxTables)
     if (refs.length === 0) return empty
     const merged: ColumnMeta[] = []

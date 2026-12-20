@@ -45,7 +45,7 @@ export const DEFAULT_COLUMN_FIT: ColumnFitPolicy = {
 }
 
 /** Declared types worth right-aligning. */
-const NUMERIC_TYPE = /^(?:tiny|small|medium|big)?int|^decimal|^numeric|^float|^double|^real|^year/u
+const NUMERIC_TYPE = /^(?:tiny|small|medium|big)?int|^long|^decimal|^numeric|^float|^double|^real|^year/u
 
 /** A value that reads as a number. */
 const NUMERIC_VALUE = /^-?\d+(?:\.\d+)?$/u

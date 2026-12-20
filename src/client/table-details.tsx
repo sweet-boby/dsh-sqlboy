@@ -50,13 +50,15 @@ export function TableDetails({ copy: d, target }: Props) {
           <button type="button" aria-pressed={view === 'columns'} onClick={() => { setView('columns') }}>{d.tableStructure}</button>
           <button type="button" aria-pressed={view === 'ddl'} onClick={() => { setView('ddl') }}>{d.tableDdl}</button>
         </div>
-        <button type="button" className="dsb-action" disabled={handoffStatus === 'busy' || table.length === 0} onClick={() => {
-          setHandoffStatus('busy')
-          void openTableInDbx({ connectionId: target.connectionId, database: target.database, table })
-            .then(res => { setHandoffStatus(res.ok ? 'ok' : 'error') })
-            .catch(() => { setHandoffStatus('error') })
-        }}>{handoffStatus === 'ok' ? d.openedInDbx : d.openTableInDbx}</button>
-        {handoffStatus === 'error' ? <span className="dsb-chip" data-tone="warn" role="status">{d.openInDbxFailed}</span> : null}
+        {target.engine !== 'sls' ? <>
+          <button type="button" className="dsb-action" disabled={handoffStatus === 'busy' || table.length === 0} onClick={() => {
+            setHandoffStatus('busy')
+            void openTableInDbx({ connectionId: target.connectionId, database: target.database, table })
+              .then(res => { setHandoffStatus(res.ok ? 'ok' : 'error') })
+              .catch(() => { setHandoffStatus('error') })
+          }}>{handoffStatus === 'ok' ? d.openedInDbx : d.openTableInDbx}</button>
+          {handoffStatus === 'error' ? <span className="dsb-chip" data-tone="warn" role="status">{d.openInDbxFailed}</span> : null}
+        </> : null}
       </div>
       <div className="dsb-table-dialog-body">
         {payload === null ? <p role="status">{d.metadataLoading}</p>

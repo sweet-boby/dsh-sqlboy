@@ -115,3 +115,27 @@ test('result toolbar exposes columns picker count and file export formats when c
   assert.match(html, /<option value="json">/)
   assert.match(html, /<option value="insert">/)
 })
+
+test('card view renders SLS logstore picker, time range selector, and hides open-in-dbx', () => {
+  const html = renderToStaticMarkup(createElement(CardView, {
+    copy, open: false, modified: false, label: 'sls', isSls: true,
+    connection: 'sls:cn-beijing:proj-a', database: 'app-logs',
+    targets: [
+      { id: 'mysql-1', name: 'Test DB', type: 'mysql', host: 'db.example.test', port: '3306', database: null },
+      { id: 'sls:cn-beijing:proj-a', name: 'proj-a', type: 'sls', host: 'cn-beijing', port: null, database: null, description: 'prod logs' },
+    ],
+    databases: ['app-logs', 'nginx-ingress'],
+    timeRange: 'last_1h',
+    chip: 'SLS SQL · read-only', editorHost: noop, modeButton: noop, resultHost: noop,
+    onTimeRange: noop, onOpenInDbx: noop,
+  }))
+  assert.match(html, /aria-label="Logstore: app-logs"/)
+  assert.match(html, /aria-label="Time range"/)
+  assert.match(html, /<option value="last_1h" selected="">/)
+  assert.match(html, /title="proj-a · prod logs"/)
+  assert.match(html, /role="tab"[^>]*>.*Databases.*1/)
+  assert.match(html, /role="tab"[^>]*>.*Aliyun SLS.*1/)
+  assert.match(html, /class="dsb-db-badge" data-tone="db">MySQL<\/span>/)
+  assert.match(html, /class="dsb-db-badge" data-tone="sls">cn-beijing<\/span>/)
+  assert.doesNotMatch(html, /Open in DBX/)
+})

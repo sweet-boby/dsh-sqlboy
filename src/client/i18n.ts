@@ -48,6 +48,11 @@ export type CopyKey =
   | 'valueFilterAction' | 'addConditionAction' | 'clearColumnFilter'
   | 'toggleRule' | 'removeCondition' | 'andLogic' | 'orLogic' | 'filterLogicHint' | 'openValueFilter'
   | 'filterContainsCell' | 'filterNotContainsCell' | 'filterGtCell' | 'filterLtCell'
+  | 'slsProject' | 'slsLogstore' | 'selectLogstore' | 'searchLogstores' | 'noMatchingLogstores' | 'loadingLogstores'
+  | 'slsTimeRange' | 'timeLast15m' | 'timeLast1h' | 'timeLast6h' | 'timeLast24h' | 'timeLast3d' | 'timeLast7d'
+  | 'timeToday' | 'timeYesterday' | 'timeCustom' | 'timeCustomPlaceholder'
+  | 'slsModeSql' | 'slsModeSpl' | 'slsModeSearch' | 'needsLogstore' | 'slsIndexRequired' | 'slsCliUnavailable'
+  | 'categoryAll' | 'categoryDatabases' | 'categorySls' | 'clearSearch'
 
 const ZH: Record<CopyKey, string> = {
   loadingTargets: '正在加载连接…',
@@ -265,6 +270,33 @@ const ZH: Record<CopyKey, string> = {
   filterNotContainsCell: '筛选不包含此值',
   filterGtCell: '筛选 > 此值',
   filterLtCell: '筛选 < 此值',
+  slsProject: 'SLS 项目',
+  slsLogstore: 'Logstore',
+  selectLogstore: '选择 Logstore',
+  searchLogstores: '搜索 Logstore',
+  noMatchingLogstores: '没有匹配的 Logstore',
+  loadingLogstores: '正在加载 Logstore…',
+  slsTimeRange: '时间范围',
+  timeLast15m: '最近 15 分钟',
+  timeLast1h: '最近 1 小时',
+  timeLast6h: '最近 6 小时',
+  timeLast24h: '最近 24 小时',
+  timeLast3d: '最近 3 天',
+  timeLast7d: '最近 7 天',
+  timeToday: '今天',
+  timeYesterday: '昨天',
+  timeCustom: '自定义…',
+  timeCustomPlaceholder: '如 now-2h~now 或 2026-12-20 10:00~12:00',
+  slsModeSql: 'SLS SQL · 只读',
+  slsModeSpl: 'SLS SPL · 只读',
+  slsModeSearch: 'SLS 检索 · 只读',
+  needsLogstore: '先在运行栏选择一个 Logstore',
+  slsIndexRequired: '该字段未开启 SLS 统计索引，可在控制台开启分析索引后重试',
+  slsCliUnavailable: '未找到 aliyun CLI，请确认已安装并启用 sls 插件',
+  categoryAll: '全部',
+  categoryDatabases: '数据库',
+  categorySls: '阿里云 SLS',
+  clearSearch: '清空搜索',
 }
 
 const EN: Record<CopyKey, string> = {
@@ -483,6 +515,33 @@ const EN: Record<CopyKey, string> = {
   filterNotContainsCell: 'Filter does not contain',
   filterGtCell: 'Filter > value',
   filterLtCell: 'Filter < value',
+  slsProject: 'SLS Project',
+  slsLogstore: 'Logstore',
+  selectLogstore: 'Select Logstore',
+  searchLogstores: 'Search Logstores',
+  noMatchingLogstores: 'No matching Logstores',
+  loadingLogstores: 'Loading Logstores…',
+  slsTimeRange: 'Time range',
+  timeLast15m: 'Last 15m',
+  timeLast1h: 'Last 1h',
+  timeLast6h: 'Last 6h',
+  timeLast24h: 'Last 24h',
+  timeLast3d: 'Last 3d',
+  timeLast7d: 'Last 7d',
+  timeToday: 'Today',
+  timeYesterday: 'Yesterday',
+  timeCustom: 'Custom…',
+  timeCustomPlaceholder: 'e.g. now-2h~now or 2026-12-20 10:00~12:00',
+  slsModeSql: 'SLS SQL · read-only',
+  slsModeSpl: 'SLS SPL · read-only',
+  slsModeSearch: 'SLS Search · read-only',
+  needsLogstore: 'Select a Logstore in the run toolbar first',
+  slsIndexRequired: 'This field is not indexed for SLS analytics — enable its index attribute and retry',
+  slsCliUnavailable: 'aliyun CLI not found — install it and enable the sls plugin',
+  categoryAll: 'All',
+  categoryDatabases: 'Databases',
+  categorySls: 'Aliyun SLS',
+  clearSearch: 'Clear search',
 }
 
 /** Failure-code copy for codes the card itself maps to a sentence. */
@@ -562,10 +621,12 @@ export function failureDetail(
   return detail
 }
 
-/** MySQL server codes whose remedy is on screen, next to the error itself. */
+/** MySQL and SLS codes whose remedy is on screen, next to the error itself. */
 const HINTS: readonly { readonly pattern: RegExp; readonly key: CopyKey }[] = [
   { pattern: /ERROR 1046.*No database selected/iu, key: 'needsDatabase' },
   { pattern: /ERROR 1146.*doesn't exist/iu, key: 'unknownTable' },
+  { pattern: /SLS logstore is required/iu, key: 'needsLogstore' },
+  { pattern: /cannot be resolved.*index attribute|not enabled analytics/iu, key: 'slsIndexRequired' },
 ]
 
 /**

@@ -448,3 +448,32 @@ test('open-in-dbx enforces readOnly and forwards safe SQL to desktop handoff', a
     assert.deepEqual(calls[1], { connectionId: 'c1', database: 'db', table: { schema: 'analytics', table: 'events', qualified: 'analytics.events' } })
   } finally { await app.close() }
 })
+
+test('execute forwards optional SLS timeRange, topic, and powerSql and rejects invalid types', async () => {
+  const app = await boot()
+  try {
+    const url = app.url + EXECUTE_PATH
+    const okRes = await post(url, {
+      connectionId: 'sls:cn-beijing:proj',
+      database: 'app-logs',
+      sql: '* | select count(*) as cnt',
+      maxRows: 100,
+      timeRange: 'last_6h',
+      topic: 'api',
+      powerSql: true,
+    }, { [TOKEN_HEADER]: 'tok' })
+    assert.equal(okRes.status, 200)
+    assert.equal(app.seen[0].command.timeRange, 'last_6h')
+    assert.equal(app.seen[0].command.topic, 'api')
+    assert.equal(app.seen[0].command.powerSql, true)
+
+    const badRes = await post(url, {
+      connectionId: 'sls:cn-beijing:proj',
+      database: 'app-logs',
+      sql: '* | select 1',
+      maxRows: 100,
+      powerSql: 'yes',
+    }, { [TOKEN_HEADER]: 'tok' })
+    assert.equal(badRes.status, 400)
+  } finally { await app.close() }
+})

@@ -30,6 +30,7 @@ import {
 } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import type { ColumnMeta } from '../domain/column-meta.js'
+import { isSlsConnectionId, looksLikeSlsQuery } from '../domain/sls-query.js'
 import {
   bareTable, resolveQualifier, statementAt, tableBindings,
 } from '../domain/sql-completion.js'
@@ -69,6 +70,13 @@ const QUIET_NODES = new Set(['String', 'LineComment', 'BlockComment', 'QuotedIde
 
 /** The dialect's keywords, upper-cased, as one completion source. */
 const KEYWORDS = keywordCompletionSource(MySQL, true)
+
+/** Common SLS analytics SQL functions and SPL commands offered alongside logstore fields. */
+const SLS_COMPLETIONS: readonly Completion[] = [
+  'date_trunc', 'from_unixtime', 'to_unixtime', 'json_extract_scalar', 'json_parse',
+  'regexp_extract', 'regexp_like', 'approx_distinct', 'histogram', 'arbitrary',
+  'parse-json', 'parse-regexp', 'project', 'extend', 'stats', 'where', 'limit',
+].map(label => ({ label, type: label.includes('-') ? 'keyword' : 'function', boost: 5 }))
 
 /** Words after which only a table name makes sense. */
 const TABLE_POSITION = /\b(?:from|join|update|into|table|describe|desc|truncate)\s+[\w$`]*$/iu
@@ -235,7 +243,10 @@ export class SqlEditor {
           markers = new Map()
           const text = doc.toString()
           const byLine = new Map<number, { sql: string; index: number }[]>()
-          const ranges = statementRanges(text) ?? []
+          const target = this.schema.target()
+          const ranges = (isSlsConnectionId(target.connectionId) || looksLikeSlsQuery(text)) && text.trim().length > 0
+            ? [{ from: 0, start: 0, to: text.length }]
+            : statementRanges(text) ?? []
           ranges.forEach((range, index) => {
             const start = doc.lineAt(range.start).from
             const entry = { sql: text.slice(range.from, range.to), index }
@@ -341,6 +352,22 @@ export class SqlEditor {
     const target = this.schema.target()
     const revision = this.targetRevision
     const outdated = (): boolean => context.aborted || revision !== this.targetRevision
+
+    if (isSlsConnectionId(target.connectionId)) {
+      const word = context.matchBefore(/[\w$@:-]+$/u)
+      if (word === null && !context.explicit) return null
+      const from = word === null ? context.pos : word.from
+      const [fields, keywords] = await Promise.all([
+        target.database === null ? Promise.resolve([]) : this.schema.catalog.columns(target, target.database),
+        KEYWORDS(context),
+      ])
+      if (outdated()) return null
+      const options: Completion[] = keywords === null ? [] : keywords.options.map(option => ({ ...option, boost: -10 }))
+      options.push(...SLS_COMPLETIONS)
+      for (const field of fields) options.push(columnOption(field, 35))
+      if (options.length === 0) return null
+      return { from, options, validFor: /^[\w$@:-]*$/u }
+    }
 
     const dotted = context.matchBefore(/[\w$`]+\.[\w$]*$/u)
     if (dotted !== null) {

@@ -6,6 +6,7 @@
  */
 
 import type { ExecutionOutcome, ResultSet, SqlFailure, SqlFailureCode } from '../domain/result-set.js'
+import { isSlsConnectionId, parseSlsQuery } from '../domain/sls-query.js'
 import { classifySql, isReadOnlyKind } from '../domain/statement.js'
 import { normalizeSql } from '../domain/sql-source.js'
 import { GatewayError, type SqlGateway } from './ports.js'
@@ -32,6 +33,12 @@ export interface ExecuteSqlCommand {
   readonly database: string | null
   /** Row ceiling chosen by the card, or null for the policy default. */
   readonly maxRows: number | null
+  /** Optional SLS time-range expression. */
+  readonly timeRange?: string | null | undefined
+  /** Optional SLS log topic filter. */
+  readonly topic?: string | null | undefined
+  /** Optional SLS Dedicated SQL flag. */
+  readonly powerSql?: boolean | null | undefined
 }
 
 /** One run, policy applied, timing measured. */
@@ -51,15 +58,27 @@ export class ExecuteSql {
   async run(command: ExecuteSqlCommand, signal: AbortSignal): Promise<ExecutionOutcome> {
     const sql = normalizeSql(command.sql)
     if (sql.length === 0) return failure('empty-sql')
-    const info = classifySql(sql)
-    if (this.policy.readOnly && !isReadOnlyKind(info.kind)) return failure('read-only-blocked')
-    if (this.policy.readOnly && info.kind === 'unknown') return failure('read-only-blocked')
-    if (info.statements > this.policy.maxStatements) return failure('too-many-statements', String(info.statements))
+    if (isSlsConnectionId(command.connectionId)) {
+      if (parseSlsQuery(sql).query.length === 0) return failure('empty-sql')
+    } else {
+      const info = classifySql(sql)
+      if (this.policy.readOnly && !isReadOnlyKind(info.kind)) return failure('read-only-blocked')
+      if (this.policy.readOnly && info.kind === 'unknown') return failure('read-only-blocked')
+      if (info.statements > this.policy.maxStatements) return failure('too-many-statements', String(info.statements))
+    }
     const maxRows = clampRows(command.maxRows ?? this.policy.maxRows, this.policy.maxRowsCeiling)
     const started = performance.now()
     try {
       const raw = await this.gateway.execute(
-        { sql, connectionId: command.connectionId, database: command.database, maxRows },
+        {
+          sql,
+          connectionId: command.connectionId,
+          database: command.database,
+          maxRows,
+          ...(command.timeRange !== undefined ? { timeRange: command.timeRange } : {}),
+          ...(command.topic !== undefined ? { topic: command.topic } : {}),
+          ...(command.powerSql !== undefined ? { powerSql: command.powerSql } : {}),
+        },
         signal,
       )
       const result: ResultSet = { ...raw, elapsedMs: Math.round(performance.now() - started) }

@@ -561,6 +561,7 @@ export class ResultPanel {
     // Server-side pushdown & pagination controls when result is truncated on a wrappable SELECT.
     const target = this.tableTarget
     const canPushdown = this.pushdown !== undefined
+      && target?.engine !== 'sls'
       && target?.baseSql !== undefined
       && canPushdownSelect(target.baseSql)
       && (result.truncated || target.pushdownActive === true)

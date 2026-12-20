@@ -1,9 +1,14 @@
 import { useId, useRef, useState } from 'react'
 
-interface PickerOption {
+/** One selectable item inside {@link SearchablePicker}. */
+export interface PickerOption {
   readonly value: string
   readonly label: string
   readonly detail?: string
+  readonly group?: string
+  readonly groupLabel?: string
+  readonly badge?: string
+  readonly tone?: 'db' | 'sls'
   readonly showOnlyWithoutSearch?: boolean
 }
 
@@ -12,24 +17,122 @@ interface Props {
   readonly placeholder: string
   readonly searchLabel: string
   readonly noMatches: string
+  readonly allLabel?: string
+  readonly clearSearchLabel?: string
   readonly items: readonly PickerOption[]
   readonly value: string
   readonly disabled: boolean
   onChange(value: string): void
 }
 
+interface GroupMeta {
+  readonly id: string
+  readonly label: string
+  readonly tone?: 'db' | 'sls'
+  readonly count: number
+}
+
+interface OptionSection {
+  readonly id: string
+  readonly label: string
+  readonly tone?: 'db' | 'sls'
+  readonly items: { readonly option: PickerOption; readonly index: number }[]
+}
+
 function fullLabel(item: PickerOption): string {
   return item.detail === undefined ? item.label : `${item.label} · ${item.detail}`
 }
 
-/** Match a trimmed fragment against the displayed name and optional endpoint. */
-export function filterPickerOptions(items: readonly PickerOption[], query: string): readonly PickerOption[] {
-  const term = query.trim().toLowerCase()
-  return term === '' ? items : items.filter(item => !item.showOnlyWithoutSearch && fullLabel(item).toLowerCase().includes(term))
+function searchText(item: PickerOption): string {
+  return [item.label, item.detail, item.badge, item.groupLabel].filter(Boolean).join(' ').toLowerCase()
 }
 
-/** Compact target control with a searchable, keyboard-selectable list. */
-export function SearchablePicker({ label, placeholder, searchLabel, noMatches, items, value, disabled, onChange }: Props) {
+/** Match a trimmed fragment and optional category group against the option metadata. */
+export function filterPickerOptions(
+  items: readonly PickerOption[],
+  query: string,
+  group = 'all',
+): readonly PickerOption[] {
+  const scoped = group === 'all' ? items : items.filter(item => item.group === group)
+  const term = query.trim().toLowerCase()
+  return term === ''
+    ? scoped
+    : scoped.filter(item => !item.showOnlyWithoutSearch && searchText(item).includes(term))
+}
+
+function collectGroups(items: readonly PickerOption[]): readonly GroupMeta[] {
+  const map = new Map<string, { label: string; tone?: 'db' | 'sls'; count: number }>()
+  for (const item of items) {
+    if (item.group === undefined || item.showOnlyWithoutSearch) continue
+    const existing = map.get(item.group)
+    if (existing !== undefined) {
+      existing.count += 1
+      continue
+    }
+    const entry: { label: string; tone?: 'db' | 'sls'; count: number } = {
+      label: item.groupLabel ?? item.group,
+      count: 1,
+    }
+    if (item.tone !== undefined) entry.tone = item.tone
+    map.set(item.group, entry)
+  }
+  return Array.from(map.entries(), ([id, meta]) => ({ id, ...meta }))
+}
+
+function buildSections(options: readonly PickerOption[]): readonly OptionSection[] {
+  const sections: OptionSection[] = []
+  const byId = new Map<string, OptionSection>()
+  options.forEach((option, index) => {
+    const id = option.group ?? '__default__'
+    let section = byId.get(id)
+    if (section === undefined) {
+      section = {
+        id,
+        label: option.groupLabel ?? id,
+        ...(option.tone === undefined ? {} : { tone: option.tone }),
+        items: [],
+      }
+      byId.set(id, section)
+      sections.push(section)
+    }
+    section.items.push({ option, index })
+  })
+  return sections
+}
+
+function CategoryIcon({ tone }: { readonly tone?: 'db' | 'sls' | undefined }) {
+  if (tone === 'sls') {
+    return (
+      <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+        <path d="M2.5 4.2h11M2.5 8h7.5M2.5 11.8h9.5" />
+      </svg>
+    )
+  }
+  if (tone === 'db') {
+    return (
+      <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.35">
+        <ellipse cx="8" cy="3.8" rx="5" ry="2" />
+        <path d="M3 3.8v8.4c0 1.1 2.24 2 5 2s5-.9 5-2V3.8" />
+        <path d="M3 8c0 1.1 2.24 2 5 2s5-.9 5-2" />
+      </svg>
+    )
+  }
+  return null
+}
+
+/** Compact target control with optional category tabs, sticky groups, and keyboard navigation. */
+export function SearchablePicker({
+  label,
+  placeholder,
+  searchLabel,
+  noMatches,
+  allLabel,
+  clearSearchLabel,
+  items,
+  value,
+  disabled,
+  onChange,
+}: Props) {
   const id = useId()
   const panel = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -37,26 +140,71 @@ export function SearchablePicker({ label, placeholder, searchLabel, noMatches, i
   const list = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState<number | null>(null)
-  const options = filterPickerOptions(items, query)
+  const [activeGroup, setActiveGroup] = useState('all')
+
+  const groups = collectGroups(items)
+  const hasGroups = groups.length >= 2
+  const currentGroup = hasGroups && (activeGroup === 'all' || groups.some(g => g.id === activeGroup)) ? activeGroup : 'all'
+  const totalGroupedCount = groups.reduce((sum, g) => sum + g.count, 0)
+  const options = filterPickerOptions(items, query, hasGroups ? currentGroup : 'all')
+  const showSections = hasGroups && currentGroup === 'all'
+  const sections = showSections ? buildSections(options) : null
+
   const optionId = (index: number) => id + '-option-' + String(index)
   const selected = items.find(item => item.value === value)
   const triggerLabel = selected?.label ?? placeholder
   const triggerTitle = selected === undefined ? placeholder : fullLabel(selected)
+
   const choose = (name: string): void => {
     panel.current?.hidePopover()
     trigger.current?.focus({ preventScroll: true })
     if (name !== value) onChange(name)
   }
+
+  const switchGroup = (nextGroup: string): void => {
+    setActiveGroup(nextGroup)
+    setActive(null)
+    if (list.current !== null) list.current.scrollTop = 0
+    input.current?.focus({ preventScroll: true })
+  }
+
+  const renderOption = (item: PickerOption, index: number) => (
+    <div key={item.value} id={optionId(index)} role="option" aria-selected={item.value === value}
+      data-active={index === active} className="dsb-db-option" title={fullLabel(item)}
+      onMouseDown={event => { event.preventDefault() }} onClick={() => { choose(item.value) }}>
+      <span className="dsb-db-option-check" aria-hidden="true">{item.value === value ? '✓' : ''}</span>
+      <div className="dsb-db-option-body">
+        <div className="dsb-db-option-head">
+          <span className="dsb-db-option-label">{item.label}</span>
+          {item.badge !== undefined && item.badge.length > 0
+            ? <span className="dsb-db-badge" data-tone={item.tone}>{item.badge}</span>
+            : null}
+        </div>
+        {item.detail === undefined ? null : (
+          <small className="dsb-db-option-detail" data-mono={item.tone === 'db' ? 'true' : undefined}>
+            {item.detail}
+          </small>
+        )}
+      </div>
+    </div>
+  )
+
   return <div className="dsb-db-picker">
     <button ref={trigger} type="button" className="dsb-select dsb-db-trigger" popoverTarget={id} aria-haspopup="dialog"
       aria-label={label + ': ' + triggerLabel} title={triggerTitle} disabled={disabled}>
+      {selected?.tone !== undefined ? (
+        <span className="dsb-picker-tone-icon" data-tone={selected.tone}>
+          <CategoryIcon tone={selected.tone} />
+        </span>
+      ) : null}
       <span>{triggerLabel}</span>
       <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" fill="none" stroke="currentColor" strokeLinecap="round" /></svg>
     </button>
-    {disabled ? null : <div ref={panel} id={id} popover="auto" role="dialog" aria-label={label} className="dsb-db-panel"
+    {disabled ? null : <div ref={panel} id={id} popover="auto" role="dialog" aria-label={label}
+      className="dsb-db-panel" data-grouped={hasGroups ? 'true' : undefined}
       onToggle={event => {
         if (event.newState === 'open') input.current?.focus({ preventScroll: true })
-        else { setQuery(''); setActive(null) }
+        else { setQuery(''); setActive(null); setActiveGroup('all') }
       }}
       onKeyDown={event => {
         // The outer toolbar's run shortcut must never execute SQL from the picker.
@@ -87,29 +235,75 @@ export function SearchablePicker({ label, placeholder, searchLabel, noMatches, i
         setActive(next)
         const container = list.current
         if (container === null) return
-        const row = container.children.item(next)
-        if (row === null) return
+        const row = container.querySelectorAll<HTMLElement>('[role="option"]')[next]
+        if (row === undefined) return
         const bounds = container.getBoundingClientRect()
         const item = row.getBoundingClientRect()
         if (item.top < bounds.top) container.scrollTop -= bounds.top - item.top
         else if (item.bottom > bounds.bottom) container.scrollTop += item.bottom - bounds.bottom
       }}>
-      <input ref={input} className="dsb-db-search" type="text" role="combobox" aria-expanded="true" aria-autocomplete="list"
-        aria-controls={id + '-list'} aria-activedescendant={active !== null && options[active] !== undefined ? optionId(active) : undefined}
-        aria-label={searchLabel} placeholder={searchLabel} autoComplete="off" spellCheck={false} value={query}
-        onChange={event => {
-          const search = event.currentTarget.value
-          setQuery(search)
-          setActive(search.trim() === '' ? null : 0)
-          if (list.current !== null) list.current.scrollTop = 0
-        }} />
+      <div className="dsb-db-search-wrap">
+        <svg className="dsb-db-search-icon" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+          <circle cx="7" cy="7" r="4.5" />
+          <path d="m10.5 10.5 3 3" />
+        </svg>
+        <input ref={input} className="dsb-db-search" type="text" role="combobox" aria-expanded="true" aria-autocomplete="list"
+          aria-controls={id + '-list'} aria-activedescendant={active !== null && options[active] !== undefined ? optionId(active) : undefined}
+          aria-label={searchLabel} placeholder={searchLabel} autoComplete="off" spellCheck={false} value={query}
+          onChange={event => {
+            const search = event.currentTarget.value
+            setQuery(search)
+            setActive(search.trim() === '' ? null : 0)
+            if (list.current !== null) list.current.scrollTop = 0
+          }} />
+        {query.length > 0 ? (
+          <button type="button" className="dsb-db-search-clear" aria-label={clearSearchLabel ?? 'Clear'}
+            onMouseDown={event => { event.preventDefault() }}
+            onClick={() => {
+              setQuery('')
+              setActive(null)
+              if (list.current !== null) list.current.scrollTop = 0
+              input.current?.focus({ preventScroll: true })
+            }}>×</button>
+        ) : null}
+      </div>
+      {hasGroups ? (
+        <div className="dsb-picker-tabs" role="tablist" aria-label={label}>
+          <button type="button" role="tab" className="dsb-picker-tab" aria-selected={currentGroup === 'all'}
+            onMouseDown={event => { event.preventDefault() }}
+            onClick={() => { switchGroup('all') }}>
+            <span>{allLabel ?? 'All'}</span>
+            <span className="dsb-picker-tab-count">{totalGroupedCount}</span>
+          </button>
+          {groups.map(group => (
+            <button key={group.id} type="button" role="tab" className="dsb-picker-tab"
+              aria-selected={currentGroup === group.id} data-tone={group.tone}
+              onMouseDown={event => { event.preventDefault() }}
+              onClick={() => { switchGroup(group.id) }}>
+              <span className="dsb-picker-tone-icon" data-tone={group.tone}>
+                <CategoryIcon tone={group.tone} />
+              </span>
+              <span>{group.label}</span>
+              <span className="dsb-picker-tab-count">{group.count}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
       <div ref={list} id={id + '-list'} role="listbox" aria-label={label} className="dsb-db-list">
-        {options.map((item, index) => <div key={item.value} id={optionId(index)} role="option" aria-selected={item.value === value}
-          data-active={index === active} className="dsb-db-option" title={fullLabel(item)}
-          onMouseDown={event => { event.preventDefault() }} onClick={() => { choose(item.value) }}>
-          <span aria-hidden="true">{item.value === value ? '✓' : ''}</span>
-          <div>{item.label}{item.detail === undefined ? null : <small>{item.detail}</small>}</div>
-        </div>)}
+        {sections !== null
+          ? sections.map(section => (
+            <div key={section.id} className="dsb-db-group" role="presentation">
+              <div className="dsb-db-group-head" role="presentation" data-tone={section.tone}>
+                <span className="dsb-picker-tone-icon" data-tone={section.tone}>
+                  <CategoryIcon tone={section.tone} />
+                </span>
+                <span>{section.label}</span>
+                <span className="dsb-db-group-count">{section.items.length}</span>
+              </div>
+              {section.items.map(({ option, index }) => renderOption(option, index))}
+            </div>
+          ))
+          : options.map((item, index) => renderOption(item, index))}
       </div>
       {options.length === 0 ? <div className="dsb-db-empty" role="status">{noMatches}</div> : null}
     </div>}

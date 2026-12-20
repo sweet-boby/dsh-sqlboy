@@ -9,6 +9,7 @@
  * @module dsh-sqlboy/client/detect
  */
 
+import { isSlsLanguage, looksLikeSlsQuery } from '../domain/sls-query.js'
 import { isSqlLanguage, looksLikeSql, normalizeSql } from '../domain/sql-source.js'
 
 /** One code card that can be run. */
@@ -21,6 +22,8 @@ export interface SqlFence {
   readonly sql: string
   /** Banner label, or null when the card printed none. */
   readonly label: string | null
+  /** Whether the fence targets Aliyun SLS rather than a DBX SQL database. */
+  readonly isSls?: boolean | undefined
 }
 
 /** Class every rendered fence card carries. */
@@ -57,24 +60,26 @@ export function readFence(card: HTMLElement): SqlFence | null {
   const sql = normalizeSql(code.textContent ?? '')
   const label = readLabel(card)
   if (decideFenceLanguage(label, sql) === null) return null
-  return { card, code, sql, label }
+  const isSls = isSlsLanguage(label ?? undefined) || looksLikeSlsQuery(sql)
+  return { card, code, sql, label, isSls }
 }
 
 /**
  * Decide whether a rendered block should carry a runner.
  *
- * A SQL label wins outright. Any other label means the author asked for another
- * language, so the block is left alone even when its text looks like SQL — a
- * Python snippet full of SELECT strings must not gain a database button. Only
- * an unlabelled block is guessed at from its content.
+ * A SQL or SLS label wins outright. Any other label means the author asked for
+ * another language, so the block is left alone even when its text looks like SQL
+ * — a Python snippet full of SELECT strings must not gain a database button.
+ * Only an unlabelled block is guessed at from its content.
  * @param label - lower-cased banner label, or null when the block printed none.
  * @param sql - normalized source text.
- * @returns the fence language, or null when this block is not SQL.
+ * @returns the fence language, or null when this block is not SQL or SLS.
  */
 export function decideFenceLanguage(label: string | null, sql: string): string | null {
   if (sql.length === 0) return null
-  if (label !== null && isSqlLanguage(label)) return label
+  if (label !== null && (isSlsLanguage(label) || isSqlLanguage(label))) return label
   if (label !== null) return null
+  if (looksLikeSlsQuery(sql)) return 'sls'
   return looksLikeSql(sql) ? 'sql' : null
 }
 

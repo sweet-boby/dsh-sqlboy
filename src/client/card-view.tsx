@@ -1,8 +1,47 @@
-import type { RefCallback } from 'react'
+import { useState, type RefCallback } from 'react'
 import { createPortal } from 'react-dom'
 import type { ConnectionTarget } from '../domain/result-set.js'
+import { isSlsConnectionId, SLS_TIME_RANGE_PRESETS } from '../domain/sls-query.js'
+import type { CopyKey } from './i18n.js'
 import type { GridCopy } from './grid.js'
 import { SearchablePicker } from './searchable-picker.js'
+
+const TIME_RANGE_LABELS: Record<(typeof SLS_TIME_RANGE_PRESETS)[number], CopyKey> = {
+  last_15m: 'timeLast15m',
+  last_1h: 'timeLast1h',
+  last_6h: 'timeLast6h',
+  last_24h: 'timeLast24h',
+  last_3d: 'timeLast3d',
+  last_7d: 'timeLast7d',
+  today: 'timeToday',
+  yesterday: 'timeYesterday',
+}
+
+function isPresetTimeRange(value: string): value is (typeof SLS_TIME_RANGE_PRESETS)[number] {
+  return (SLS_TIME_RANGE_PRESETS as readonly string[]).includes(value)
+}
+
+const ENGINE_LABELS: Record<string, string> = {
+  mysql: 'MySQL',
+  mariadb: 'MariaDB',
+  postgres: 'PostgreSQL',
+  postgresql: 'PostgreSQL',
+  pg: 'PostgreSQL',
+  starrocks: 'StarRocks',
+  doris: 'Doris',
+  clickhouse: 'ClickHouse',
+  sqlite: 'SQLite',
+  sqlite3: 'SQLite',
+  tidb: 'TiDB',
+  mssql: 'SQL Server',
+  sqlserver: 'SQL Server',
+  oracle: 'Oracle',
+}
+
+function formatEngineBadge(type: string): string {
+  const key = type.trim().toLowerCase()
+  return ENGINE_LABELS[key] ?? type.trim()
+}
 
 /** Connection or database loading failure surfaced inline on the card. */
 export interface CardBannerError {
@@ -38,12 +77,15 @@ export interface CardViewProps {
   readonly connectionError?: CardBannerError | null | undefined
   readonly databaseError?: string | null | undefined
   readonly dbxStatus?: 'idle' | 'busy' | 'ok' | 'error' | undefined
+  readonly isSls?: boolean | undefined
+  readonly timeRange?: string | undefined
   onShortcut(event: KeyboardEvent): void
   onRun(): void
   onMode(open: boolean): void
   onRevert(): void
   onConnection(id: string): void
   onDatabase(name: string): void
+  onTimeRange?(range: string): void
   onRefreshConnections?(): void
   onMaxRows?(limit: number): void
   onOpenInDbx?(): void
@@ -51,6 +93,10 @@ export interface CardViewProps {
 
 /** The edit surface, run controls, and result mount follow the host’s original fence. */
 export function CardView({ copy: d, ...p }: CardViewProps) {
+  const [customMode, setCustomMode] = useState(false)
+  const isSls = p.isSls === true || isSlsConnectionId(p.connection)
+  const currentTimeRange = p.timeRange ?? 'last_1h'
+  const showCustomInput = customMode || !isPresetTimeRange(currentTimeRange)
   const run = p.busy ? d.cancel : p.selected ? d.runSelection : d.run
   const rowLimits = p.rowLimitOptions ?? []
   const bannerError = p.connectionError ?? (p.databaseError ? { headline: d.databaseLoadFailed, detail: p.databaseError } : null)
@@ -58,7 +104,7 @@ export function CardView({ copy: d, ...p }: CardViewProps) {
     <div className="dsb-bar" onKeyDown={event => { p.onShortcut(event.nativeEvent) }}>
       <div className="dsb-run-controls">
         <button type="button" className="dsb-run" data-busy={p.busy} title={p.busy ? d.cancel : d.runHint}
-          disabled={!p.busy && (p.selectionBlocked || p.loadingDatabases || p.connection === '')}
+          disabled={!p.busy && (p.selectionBlocked || p.loadingDatabases || p.connection === '' || (isSls && p.database === ''))}
           onMouseDown={event => { event.preventDefault() }} onClick={p.onRun}>
           <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="currentColor">
             {p.busy ? <rect x="3" y="3" width="10" height="10" rx="1.5" /> : <path d="M4 2.8a.7.7 0 0 1 1.1-.6l8 5.2a.7.7 0 0 1 0 1.2l-8 5.2a.7.7 0 0 1-1.1-.6z" />}
@@ -72,17 +118,65 @@ export function CardView({ copy: d, ...p }: CardViewProps) {
       </div>
       <div className="dsb-targets">
         <SearchablePicker label={d.connection} placeholder={p.loadingTargets ? d.loadingTargets : d.noConnections}
-          searchLabel={d.searchConnections} noMatches={d.noMatchingConnections} value={p.connection}
-          items={p.targets.map(target => ({
-            value: target.id, label: target.name,
-            ...(target.host === null ? {} : { detail: target.host + (target.port === null ? '' : ':' + target.port) }),
-          }))}
+          searchLabel={d.searchConnections} noMatches={d.noMatchingConnections}
+          allLabel={d.categoryAll} clearSearchLabel={d.clearSearch} value={p.connection}
+          items={p.targets.map(target => {
+            if (target.type === 'sls') {
+              return {
+                value: target.id,
+                label: target.name,
+                group: 'sls',
+                groupLabel: d.categorySls,
+                badge: target.host ?? 'SLS',
+                tone: 'sls' as const,
+                ...(target.description ? { detail: target.description } : {}),
+              }
+            }
+            return {
+              value: target.id,
+              label: target.name,
+              group: 'db',
+              groupLabel: d.categoryDatabases,
+              ...(target.type ? { badge: formatEngineBadge(target.type) } : {}),
+              tone: 'db' as const,
+              ...(target.host === null ? {} : { detail: target.host + (target.port === null ? '' : ':' + target.port) }),
+            }
+          })}
           disabled={p.busy || p.targets.length === 0} onChange={p.onConnection} />
-        <SearchablePicker key={p.connection} label={d.database} placeholder={p.loadingDatabases ? d.loadingDatabases : d.defaultDatabase}
-          searchLabel={d.searchDatabases} noMatches={d.noMatchingDatabases} value={p.database}
-          items={p.loadingDatabases ? [] : [{ value: '', label: d.defaultDatabase, showOnlyWithoutSearch: true },
-            ...p.databases.map(name => ({ value: name, label: name }))]}
+        <SearchablePicker key={p.connection}
+          label={isSls ? d.slsLogstore : d.database}
+          placeholder={isSls ? (p.loadingDatabases ? d.loadingLogstores : d.selectLogstore) : (p.loadingDatabases ? d.loadingDatabases : d.defaultDatabase)}
+          searchLabel={isSls ? d.searchLogstores : d.searchDatabases}
+          noMatches={isSls ? d.noMatchingLogstores : d.noMatchingDatabases}
+          clearSearchLabel={d.clearSearch}
+          value={p.database}
+          items={p.loadingDatabases
+            ? []
+            : isSls
+              ? p.databases.map(name => ({ value: name, label: name }))
+              : [{ value: '', label: d.defaultDatabase, showOnlyWithoutSearch: true },
+                ...p.databases.map(name => ({ value: name, label: name }))]}
           disabled={p.busy || p.loadingDatabases || p.databases.length === 0} onChange={p.onDatabase} />
+        {isSls && p.onTimeRange !== undefined ? <>
+          <select className="dsb-select dsb-time-select" aria-label={d.slsTimeRange} title={d.slsTimeRange}
+            value={showCustomInput ? 'custom' : currentTimeRange} disabled={p.busy} onChange={event => {
+              const choice = event.currentTarget.value
+              if (choice === 'custom') {
+                setCustomMode(true)
+                return
+              }
+              setCustomMode(false)
+              p.onTimeRange?.(choice)
+            }}>
+            {SLS_TIME_RANGE_PRESETS.map(preset => <option key={preset} value={preset}>{d[TIME_RANGE_LABELS[preset]]}</option>)}
+            <option value="custom">{d.timeCustom}</option>
+          </select>
+          {showCustomInput ? <input type="text" className="dsb-select dsb-time-input"
+            aria-label={d.slsTimeRange} placeholder={d.timeCustomPlaceholder}
+            value={currentTimeRange} disabled={p.busy}
+            onKeyDown={event => { event.stopPropagation() }}
+            onChange={event => { p.onTimeRange?.(event.currentTarget.value) }} /> : null}
+        </> : null}
         {p.onRefreshConnections !== undefined ? <button type="button" className="dsb-action dsb-refresh-btn"
           disabled={p.busy || p.loadingTargets} title={d.refreshConnections} aria-label={d.refreshConnections}
           data-loading={p.loadingTargets ? 'true' : undefined} onClick={p.onRefreshConnections}>
@@ -98,7 +192,7 @@ export function CardView({ copy: d, ...p }: CardViewProps) {
           }}>
           {rowLimits.map(limit => <option key={limit} value={String(limit)}>{String(limit)} {d.rows}</option>)}
         </select> : null}
-        {p.onOpenInDbx !== undefined && p.connection !== '' && !p.refused ? <button type="button" className="dsb-action dsb-dbx-btn"
+        {!isSls && p.onOpenInDbx !== undefined && p.connection !== '' && !p.refused ? <button type="button" className="dsb-action dsb-dbx-btn"
           disabled={p.busy || p.dbxStatus === 'busy'} title={d.openInDbx} onClick={p.onOpenInDbx}>
           {p.dbxStatus === 'ok' ? d.openedInDbx : d.openInDbx}
         </button> : null}

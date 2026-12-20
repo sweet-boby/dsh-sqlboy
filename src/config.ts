@@ -9,6 +9,35 @@
 /** DBX clamps a single response to this many rows; asking for more is not possible. */
 export const MAX_ROWS_CEILING = 1000
 
+/** Default relative time range for Aliyun SLS queries when omitted. */
+export const DEFAULT_SLS_TIME_RANGE = 'last_1h'
+
+/** Default timeout for one `aliyun sls` CLI invocation, in milliseconds. */
+export const DEFAULT_SLS_TIMEOUT_MS = 60_000
+
+/** Maximum allowed timeout for one `aliyun sls` CLI invocation, in milliseconds. */
+export const MAX_SLS_TIMEOUT_MS = 600_000
+
+/** Resolved, validated Aliyun SLS CLI integration configuration. */
+export interface ResolvedSlsConfig {
+  /** Whether Aliyun SLS project discovery and query execution are enabled. */
+  readonly enabled: boolean
+  /** Explicit path to the `aliyun` binary, or null to discover from PATH/common locations. */
+  readonly cliPath: string | null
+  /** Optional `aliyun` CLI profile name (`--profile`). */
+  readonly profile: string | null
+  /** Optional default region (`--region`); null discovers projects across all regions. */
+  readonly region: string | null
+  /** Optional project name preselected for SLS code blocks. */
+  readonly defaultProject: string | null
+  /** Optional logstore name preselected for SLS code blocks. */
+  readonly defaultLogstore: string | null
+  /** Default time range passed to `aliyun sls query --time-range=...`. */
+  readonly defaultTimeRange: string
+  /** Per-command execution timeout in milliseconds. */
+  readonly timeoutMs: number
+}
+
 /** Resolved, validated plugin configuration. */
 export interface ResolvedConfig {
   /** mcp-client namespace of the DBX server. */
@@ -27,6 +56,8 @@ export interface ResolvedConfig {
   readonly defaultConnectionId: string | null
   /** Database preselected in the card. */
   readonly defaultDatabase: string | null
+  /** Aliyun SLS CLI integration settings. */
+  readonly sls: ResolvedSlsConfig
 }
 
 const SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/
@@ -62,31 +93,55 @@ export function resolveConfig(raw: unknown): ResolvedConfig {
     completion: optionalBoolean(record, 'completion') ?? true,
     defaultConnectionId: optionalString(record, 'defaultConnectionId'),
     defaultDatabase: optionalString(record, 'defaultDatabase'),
+    sls: resolveSlsConfig(record.sls),
+  }
+}
+
+/** Validate the optional `config.sls` object. */
+function resolveSlsConfig(raw: unknown): ResolvedSlsConfig {
+  if (raw === undefined || raw === null) raw = {}
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('dsh-sqlboy: config.sls must be an object')
+  }
+  const record = raw as Record<string, unknown>
+  const timeoutMs = optionalInteger(record, 'timeoutMs', 'config.sls.') ?? DEFAULT_SLS_TIMEOUT_MS
+  if (timeoutMs < 1000 || timeoutMs > MAX_SLS_TIMEOUT_MS) {
+    throw new Error('dsh-sqlboy: config.sls.timeoutMs must be between 1000 and ' + String(MAX_SLS_TIMEOUT_MS))
+  }
+  return {
+    enabled: optionalBoolean(record, 'enabled', 'config.sls.') ?? true,
+    cliPath: optionalString(record, 'cliPath', 'config.sls.'),
+    profile: optionalString(record, 'profile', 'config.sls.'),
+    region: optionalString(record, 'region', 'config.sls.'),
+    defaultProject: optionalString(record, 'defaultProject', 'config.sls.'),
+    defaultLogstore: optionalString(record, 'defaultLogstore', 'config.sls.'),
+    defaultTimeRange: optionalString(record, 'defaultTimeRange', 'config.sls.') ?? DEFAULT_SLS_TIME_RANGE,
+    timeoutMs,
   }
 }
 
 /** Read an optional string field, rejecting any other type. */
-function optionalString(record: Record<string, unknown>, key: string): string | null {
+function optionalString(record: Record<string, unknown>, key: string, prefix = 'config.'): string | null {
   const value = record[key]
   if (value === undefined || value === null) return null
-  if (typeof value !== 'string') throw new Error('dsh-sqlboy: config.' + key + ' must be a string')
+  if (typeof value !== 'string') throw new Error('dsh-sqlboy: ' + prefix + key + ' must be a string')
   return value.length === 0 ? null : value
 }
 
 /** Read an optional integer field, rejecting non-integers. */
-function optionalInteger(record: Record<string, unknown>, key: string): number | null {
+function optionalInteger(record: Record<string, unknown>, key: string, prefix = 'config.'): number | null {
   const value = record[key]
   if (value === undefined || value === null) return null
   if (typeof value !== 'number' || !Number.isInteger(value)) {
-    throw new Error('dsh-sqlboy: config.' + key + ' must be an integer')
+    throw new Error('dsh-sqlboy: ' + prefix + key + ' must be an integer')
   }
   return value
 }
 
 /** Read an optional boolean field, rejecting any other type. */
-function optionalBoolean(record: Record<string, unknown>, key: string): boolean | null {
+function optionalBoolean(record: Record<string, unknown>, key: string, prefix = 'config.'): boolean | null {
   const value = record[key]
   if (value === undefined || value === null) return null
-  if (typeof value !== 'boolean') throw new Error('dsh-sqlboy: config.' + key + ' must be a boolean')
+  if (typeof value !== 'boolean') throw new Error('dsh-sqlboy: ' + prefix + key + ' must be a boolean')
   return value
 }

@@ -144,6 +144,16 @@
     max-width: 128px;
   }
 
+  .dsb-time-select {
+    @apply dsb:w-auto;
+    max-width: 120px;
+  }
+
+  .dsb-time-input {
+    width: 184px;
+    cursor: text;
+  }
+
   .dsb-dbx-btn {
     font-size: 11.5px;
     border-color: var(--dsb-border);
@@ -158,6 +168,21 @@
     font: inherit;
   }
 
+  .dsb-picker-tone-icon {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    color: var(--dsb-dim);
+  }
+
+  .dsb-picker-tone-icon[data-tone="db"] {
+    color: var(--dsb-filter-accent);
+  }
+
+  .dsb-picker-tone-icon[data-tone="sls"] {
+    color: var(--dsb-sls-accent);
+  }
+
   .dsb-db-trigger {
     @apply dsb:inline-flex dsb:items-center dsb:gap-1.5 dsb:align-middle;
   }
@@ -167,22 +192,28 @@
   }
 
   .dsb-db-trigger svg {
-    @apply dsb:flex-none dsb:opacity-65;
+    @apply dsb:flex-none dsb:opacity-75;
   }
 
   .dsb-db-panel {
-    @apply dsb:p-2 dsb:rounded-xl;
-    width: min(292px, calc(100vw - 24px));
-    max-height: min(312px, 60dvh);
+    padding: 8px;
+    border-radius: 12px;
+    width: min(304px, calc(100vw - 24px));
+    max-height: min(340px, 60dvh);
     font: inherit;
     color: var(--dsb-text);
     border: 1px solid var(--dsb-border);
-    background: var(--dsb-overlay);
+    background: var(--dsb-base);
     box-shadow: var(--dsb-elev-pop);
   }
 
+  .dsb-db-panel[data-grouped="true"] {
+    width: min(380px, calc(100vw - 24px));
+    max-height: min(400px, 65dvh);
+  }
+
   .dsb-db-panel:popover-open {
-    @apply dsb:flex dsb:flex-col dsb:gap-1.5;
+    @apply dsb:flex dsb:flex-col dsb:gap-2;
   }
 
   @supports (position-area: block-end) {
@@ -196,40 +227,252 @@
     }
   }
 
+  .dsb-db-search-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex: none;
+  }
+
+  .dsb-db-search-icon {
+    position: absolute;
+    left: 9px;
+    pointer-events: none;
+    color: var(--dsb-dim);
+  }
+
   .dsb-db-search {
-    @apply dsb:w-full dsb:flex-none dsb:px-2.5 dsb:py-1.5 dsb:rounded-lg;
+    @apply dsb:w-full dsb:flex-none dsb:py-1.5 dsb:rounded-lg;
+    padding-inline: 28px 26px;
     font: inherit;
     color: inherit;
-    background: var(--dsb-base);
+    background: var(--dsb-surface-subtle);
     border: 1px solid var(--dsb-border);
     outline: none;
+    transition: background-color 140ms, border-color 140ms, box-shadow 140ms;
   }
 
   .dsb-db-search:focus-visible {
+    background: var(--dsb-base);
     border-color: var(--dsb-filter-accent);
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsb-filter-accent) 18%, transparent);
   }
 
+  .dsb-db-search-clear {
+    position: absolute;
+    right: 5px;
+    display: inline-grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--dsb-dim);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  @media (hover: hover) {
+    .dsb-db-search-clear:hover {
+      background: var(--dsb-tint);
+      color: var(--dsb-text);
+    }
+  }
+
+  .dsb-picker-tabs {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--dsb-surface);
+    border: 1px solid var(--dsb-divider);
+    flex: none;
+  }
+
+  .dsb-picker-tab {
+    flex: 1 1 0;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--dsb-secondary);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 140ms, color 140ms, box-shadow 140ms;
+  }
+
+  @media (hover: hover) {
+    .dsb-picker-tab[aria-selected="false"]:hover {
+      background: var(--dsb-tint);
+      color: var(--dsb-text);
+    }
+  }
+
+  .dsb-picker-tab[aria-selected="true"] {
+    background: var(--dsb-base);
+    color: var(--dsb-text);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 0 0 1px var(--dsb-divider);
+  }
+
+  .dsb-picker-tab-count {
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--dsb-tint);
+    color: var(--dsb-dim);
+  }
+
+  .dsb-picker-tab[aria-selected="true"] .dsb-picker-tab-count {
+    background: var(--dsb-surface);
+    color: var(--dsb-secondary);
+  }
+
   .dsb-db-list {
     @apply dsb:min-h-0 dsb:overflow-auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
     overscroll-behavior: contain;
   }
 
-  .dsb-db-option {
-    @apply dsb:grid dsb:items-start dsb:px-2 dsb:py-1.5 dsb:rounded-md dsb:cursor-pointer dsb:transition-colors;
-    grid-template-columns: 16px minmax(0, 1fr);
-    overflow-wrap: anywhere;
+  .dsb-db-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
 
-  .dsb-db-option > span {
-    color: var(--dsb-filter-accent);
-    font-weight: 600;
+  .dsb-db-group:not(:first-child) {
+    margin-top: 6px;
   }
 
-  .dsb-db-option small {
-    @apply dsb:block;
+  .dsb-db-group-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 8px 4px;
+    margin-bottom: 2px;
+    background: var(--dsb-base);
     color: var(--dsb-dim);
     font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    border-bottom: 1px solid var(--dsb-divider);
+  }
+
+  .dsb-db-group-count {
+    margin-inline-start: auto;
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+    font-size: 10.5px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--dsb-surface);
+    color: var(--dsb-dim);
+  }
+
+  .dsb-db-option {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: background-color 140ms, border-color 140ms;
+  }
+
+  .dsb-db-option-check {
+    color: var(--dsb-filter-accent);
+    font-weight: 700;
+    text-align: center;
+    font-size: 12px;
+    line-height: 1;
+  }
+
+  .dsb-db-option-body {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .dsb-db-option-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .dsb-db-option-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+    color: var(--dsb-text);
+  }
+
+  .dsb-db-option-detail {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--dsb-dim);
+    font-size: 11px;
+    line-height: 1.35;
+  }
+
+  .dsb-db-option-detail[data-mono="true"] {
+    font-family: var(--dsb-mono);
+    font-size: 10.5px;
+  }
+
+  .dsb-db-badge {
+    flex: none;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 500;
+    line-height: 1.45;
+    white-space: nowrap;
+    background: var(--dsb-surface);
+    color: var(--dsb-secondary);
+  }
+
+  .dsb-db-badge[data-tone="db"] {
+    background: var(--dsb-filter-soft);
+    color: var(--dsb-filter-accent);
+  }
+
+  .dsb-db-badge[data-tone="sls"] {
+    background: var(--dsb-sls-soft);
+    color: var(--dsb-sls-accent);
+  }
+
+  .dsb-db-option[aria-selected="true"] {
+    background: var(--dsb-filter-soft);
+    border-color: color-mix(in srgb, var(--dsb-filter-accent) 22%, transparent);
   }
 
   .dsb-db-option[data-active="true"] {
@@ -240,10 +483,14 @@
     .dsb-db-option:hover {
       background: var(--dsb-tint);
     }
+
+    .dsb-db-option[aria-selected="true"]:hover {
+      background: color-mix(in srgb, var(--dsb-filter-accent) 15%, var(--dsb-base));
+    }
   }
 
   .dsb-db-empty {
-    @apply dsb:px-2 dsb:py-2 dsb:text-center;
+    @apply dsb:px-2 dsb:py-3 dsb:text-center;
     color: var(--dsb-dim);
   }
 
