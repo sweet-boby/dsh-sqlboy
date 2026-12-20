@@ -2,7 +2,13 @@
   "name": "dsh-sqlboy",
   "version": "0.1.0",
   "private": true,
-  "description": "Run SQL fenced code blocks inside DeepSeek Harness through the DBX MCP server and render the rows inline.",
+  "description": "Run SQL (DBX MCP) and Aliyun SLS log/SQL/SPL fenced code blocks inside DeepSeek Harness and render the rows inline.",
+  "license": "MIT",
+  "homepage": "https://github.com/sweet-boby/dsh-sqlboy#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sweet-boby/dsh-sqlboy.git"
+  },
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -13,7 +19,8 @@
   "files": [
     "lib",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "dsh": {
     "bundle": {
