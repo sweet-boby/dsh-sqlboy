@@ -3,16 +3,16 @@ import { test } from 'node:test'
 import { bareTable, resolveQualifier, statementAt, tableBindings } from '../lib/domain/sql-completion.js'
 
 test('tables and their aliases are read from FROM and JOIN', () => {
-  const sql = 'SELECT a.id FROM media_ad_account a JOIN genesis.business AS b ON b.id = a.business_id WHERE a.x = 1'
+  const sql = 'SELECT a.id FROM orders a JOIN app_db.business AS b ON b.id = a.business_id WHERE a.x = 1'
   assert.deepEqual(tableBindings(sql), [
-    { table: 'media_ad_account', alias: 'a' },
-    { table: 'genesis.business', alias: 'b' },
+    { table: 'orders', alias: 'a' },
+    { table: 'app_db.business', alias: 'b' },
   ])
 })
 
 test('a keyword after the table is not an alias', () => {
-  assert.deepEqual(tableBindings('SELECT * FROM media_ad_account WHERE id = 1'), [
-    { table: 'media_ad_account', alias: null },
+  assert.deepEqual(tableBindings('SELECT * FROM orders WHERE id = 1'), [
+    { table: 'orders', alias: null },
   ])
 })
 
@@ -26,10 +26,10 @@ test('table names inside strings and comments are ignored', () => {
 })
 
 test('a qualifier resolves through an alias first, then the table name', () => {
-  const bindings = [{ table: 'genesis.media_ad_account', alias: 'a' }, { table: 'business', alias: null }]
-  assert.equal(resolveQualifier('A', bindings), 'genesis.media_ad_account')
+  const bindings = [{ table: 'app_db.orders', alias: 'a' }, { table: 'business', alias: null }]
+  assert.equal(resolveQualifier('A', bindings), 'app_db.orders')
   assert.equal(resolveQualifier('business', bindings), 'business')
-  assert.equal(resolveQualifier('media_ad_account', bindings), 'genesis.media_ad_account')
+  assert.equal(resolveQualifier('orders', bindings), 'app_db.orders')
   assert.equal(resolveQualifier('zzz', bindings), null)
 })
 
@@ -37,5 +37,5 @@ test('the statement under the caret is the one between semicolons', () => {
   const doc = 'SELECT 1;\nSELECT * FROM t WHERE ;\nSELECT 3'
   assert.equal(statementAt(doc, doc.indexOf('WHERE')).trim(), 'SELECT * FROM t WHERE')
   assert.equal(statementAt(doc, doc.length).trim(), 'SELECT 3')
-  assert.equal(bareTable('genesis.t'), 't')
+  assert.equal(bareTable('app_db.t'), 't')
 })

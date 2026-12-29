@@ -5,7 +5,7 @@ import { extractTableRefs, parseReference } from '../lib/domain/sql-table.js'
 const names = sql => extractTableRefs(sql).map(ref => ref.qualified)
 
 test('FROM, JOIN, UPDATE and INTO name the tables a statement touches', () => {
-  assert.deepEqual(names('SELECT * FROM media_ad_account'), ['media_ad_account'])
+  assert.deepEqual(names('SELECT * FROM orders'), ['orders'])
   assert.deepEqual(
     names('SELECT * FROM a JOIN b ON a.id = b.id'),
     ['a', 'b'],
@@ -15,14 +15,14 @@ test('FROM, JOIN, UPDATE and INTO name the tables a statement touches', () => {
 })
 
 test('a qualified reference keeps its schema and a bare one does not', () => {
-  const [ref] = extractTableRefs('SELECT * FROM genesis.media_ad_account')
-  assert.deepEqual(ref, { schema: 'genesis', table: 'media_ad_account', qualified: 'genesis.media_ad_account' })
+  const [ref] = extractTableRefs('SELECT * FROM app_db.orders')
+  assert.deepEqual(ref, { schema: 'app_db', table: 'orders', qualified: 'app_db.orders' })
   assert.equal(extractTableRefs('SELECT * FROM t')[0].schema, null)
 })
 
 test('quoting in any dialect is dropped', () => {
-  assert.deepEqual(names('SELECT * FROM `genesis`.`t`'), ['genesis.t'])
-  assert.deepEqual(names('SELECT * FROM "genesis"."t"'), ['genesis.t'])
+  assert.deepEqual(names('SELECT * FROM `app_db`.`t`'), ['app_db.t'])
+  assert.deepEqual(names('SELECT * FROM "app_db"."t"'), ['app_db.t'])
   assert.deepEqual(names('SELECT * FROM [dbo].[t]'), ['dbo.t'])
 })
 

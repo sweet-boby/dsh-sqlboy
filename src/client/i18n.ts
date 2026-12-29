@@ -52,7 +52,8 @@ export type CopyKey =
   | 'slsTimeRange' | 'timeLast15m' | 'timeLast1h' | 'timeLast6h' | 'timeLast24h' | 'timeLast3d' | 'timeLast7d'
   | 'timeToday' | 'timeYesterday' | 'timeCustom' | 'timeCustomPlaceholder'
   | 'slsModeSql' | 'slsModeSpl' | 'slsModeSearch' | 'needsLogstore' | 'slsIndexRequired' | 'slsCliUnavailable'
-  | 'categoryAll' | 'categoryDatabases' | 'categorySls' | 'clearSearch'
+  | 'categoryAll' | 'categoryDatabases' | 'categorySls' | 'categoryDms' | 'clearSearch'
+  | 'envProd' | 'dmsProdReadOnly' | 'dmsReadOnly' | 'authRequired' | 'permissionDenied' | 'needsDmsDatabase'
 
 const ZH: Record<CopyKey, string> = {
   loadingTargets: '正在加载连接…',
@@ -296,6 +297,13 @@ const ZH: Record<CopyKey, string> = {
   categoryAll: '全部',
   categoryDatabases: '数据库',
   categorySls: '阿里云 SLS',
+  categoryDms: '阿里云 DMS',
+  envProd: '生产',
+  dmsProdReadOnly: 'DMS 生产 · 只读',
+  dmsReadOnly: 'DMS · 只读',
+  authRequired: 'DMS 登录态已过期，请在浏览器中完成登录后重试',
+  permissionDenied: '无 DMS 查询权限或触发安全规则拦截',
+  needsDmsDatabase: '先在运行栏选择一个 DMS 数据库',
   clearSearch: '清空搜索',
 }
 
@@ -541,6 +549,13 @@ const EN: Record<CopyKey, string> = {
   categoryAll: 'All',
   categoryDatabases: 'Databases',
   categorySls: 'Aliyun SLS',
+  categoryDms: 'Aliyun DMS',
+  envProd: 'PROD',
+  dmsProdReadOnly: 'DMS PROD · read-only',
+  dmsReadOnly: 'DMS · read-only',
+  authRequired: 'DMS login expired — sign in in your browser and retry',
+  permissionDenied: 'DMS permission denied or blocked by security policy',
+  needsDmsDatabase: 'Select a DMS database in the run toolbar first',
   clearSearch: 'Clear search',
 }
 
@@ -551,6 +566,8 @@ const FAILURE_KEYS: Record<string, CopyKey> = {
   'too-many-statements': 'tooManyStatements',
   'tool-unavailable': 'toolUnavailable',
   unauthorized: 'unauthorized',
+  'auth-required': 'authRequired',
+  'permission-denied': 'permissionDenied',
   cancelled: 'cancelled',
   'gateway-error': 'gatewayError',
 }
@@ -621,12 +638,13 @@ export function failureDetail(
   return detail
 }
 
-/** MySQL and SLS codes whose remedy is on screen, next to the error itself. */
+/** MySQL, SLS, and DMS codes whose remedy is on screen, next to the error itself. */
 const HINTS: readonly { readonly pattern: RegExp; readonly key: CopyKey }[] = [
   { pattern: /ERROR 1046.*No database selected/iu, key: 'needsDatabase' },
   { pattern: /ERROR 1146.*doesn't exist/iu, key: 'unknownTable' },
   { pattern: /SLS logstore is required/iu, key: 'needsLogstore' },
   { pattern: /cannot be resolved.*index attribute|not enabled analytics/iu, key: 'slsIndexRequired' },
+  { pattern: /DMS database is required/iu, key: 'needsDmsDatabase' },
 ]
 
 /**

@@ -1,5 +1,8 @@
 import { useId, useRef, useState } from 'react'
 
+/** Visual tone applied to a picker option category. */
+export type PickerTone = 'db' | 'dms' | 'sls'
+
 /** One selectable item inside {@link SearchablePicker}. */
 export interface PickerOption {
   readonly value: string
@@ -8,8 +11,19 @@ export interface PickerOption {
   readonly group?: string
   readonly groupLabel?: string
   readonly badge?: string
-  readonly tone?: 'db' | 'sls'
+  readonly envBadge?: string
+  readonly tone?: PickerTone
   readonly showOnlyWithoutSearch?: boolean
+}
+
+/** Optional extra category tab (e.g. a gateway needing re-authentication before listing items). */
+export interface PickerExtraGroup {
+  readonly id: string
+  readonly label: string
+  readonly tone?: PickerTone
+  readonly notice?: string
+  readonly actionLabel?: string
+  onAction?(): void
 }
 
 interface Props {
@@ -19,6 +33,8 @@ interface Props {
   readonly noMatches: string
   readonly allLabel?: string
   readonly clearSearchLabel?: string
+  readonly extraGroups?: readonly PickerExtraGroup[]
+  readonly initialGroup?: string
   readonly items: readonly PickerOption[]
   readonly value: string
   readonly disabled: boolean
@@ -28,14 +44,17 @@ interface Props {
 interface GroupMeta {
   readonly id: string
   readonly label: string
-  readonly tone?: 'db' | 'sls'
+  readonly tone?: PickerTone
   readonly count: number
+  readonly notice?: string
+  readonly actionLabel?: string
+  onAction?(): void
 }
 
 interface OptionSection {
   readonly id: string
   readonly label: string
-  readonly tone?: 'db' | 'sls'
+  readonly tone?: PickerTone
   readonly items: { readonly option: PickerOption; readonly index: number }[]
 }
 
@@ -44,7 +63,7 @@ function fullLabel(item: PickerOption): string {
 }
 
 function searchText(item: PickerOption): string {
-  return [item.label, item.detail, item.badge, item.groupLabel].filter(Boolean).join(' ').toLowerCase()
+  return [item.label, item.detail, item.badge, item.envBadge, item.groupLabel].filter(Boolean).join(' ').toLowerCase()
 }
 
 /** Match a trimmed fragment and optional category group against the option metadata. */
@@ -60,8 +79,18 @@ export function filterPickerOptions(
     : scoped.filter(item => !item.showOnlyWithoutSearch && searchText(item).includes(term))
 }
 
-function collectGroups(items: readonly PickerOption[]): readonly GroupMeta[] {
-  const map = new Map<string, { label: string; tone?: 'db' | 'sls'; count: number }>()
+function collectGroups(
+  items: readonly PickerOption[],
+  extraGroups: readonly PickerExtraGroup[] = [],
+): readonly GroupMeta[] {
+  const map = new Map<string, {
+    label: string
+    tone?: PickerTone
+    count: number
+    notice?: string
+    actionLabel?: string
+    onAction?(): void
+  }>()
   for (const item of items) {
     if (item.group === undefined || item.showOnlyWithoutSearch) continue
     const existing = map.get(item.group)
@@ -69,12 +98,36 @@ function collectGroups(items: readonly PickerOption[]): readonly GroupMeta[] {
       existing.count += 1
       continue
     }
-    const entry: { label: string; tone?: 'db' | 'sls'; count: number } = {
+    const entry: {
+      label: string
+      tone?: PickerTone
+      count: number
+      notice?: string
+      actionLabel?: string
+      onAction?(): void
+    } = {
       label: item.groupLabel ?? item.group,
       count: 1,
     }
     if (item.tone !== undefined) entry.tone = item.tone
     map.set(item.group, entry)
+  }
+  for (const extra of extraGroups) {
+    const existing = map.get(extra.id)
+    if (existing !== undefined) {
+      if (extra.notice !== undefined) existing.notice = extra.notice
+      if (extra.actionLabel !== undefined) existing.actionLabel = extra.actionLabel
+      if (extra.onAction !== undefined) existing.onAction = extra.onAction
+      continue
+    }
+    map.set(extra.id, {
+      label: extra.label,
+      count: 0,
+      ...(extra.tone === undefined ? {} : { tone: extra.tone }),
+      ...(extra.notice === undefined ? {} : { notice: extra.notice }),
+      ...(extra.actionLabel === undefined ? {} : { actionLabel: extra.actionLabel }),
+      ...(extra.onAction === undefined ? {} : { onAction: extra.onAction }),
+    })
   }
   return Array.from(map.entries(), ([id, meta]) => ({ id, ...meta }))
 }
@@ -100,7 +153,15 @@ function buildSections(options: readonly PickerOption[]): readonly OptionSection
   return sections
 }
 
-function CategoryIcon({ tone }: { readonly tone?: 'db' | 'sls' | undefined }) {
+function CategoryIcon({ tone }: { readonly tone?: PickerTone | undefined }) {
+  if (tone === 'dms') {
+    return (
+      <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round">
+        <path d="M8 1.9 13 4v4.1c0 3.1-2.1 5.2-5 6.1-2.9-.9-5-3-5-6.1V4l5-2.1z" />
+        <path d="M5.8 8.2 7.3 9.7 10.4 6.6" strokeLinecap="round" />
+      </svg>
+    )
+  }
   if (tone === 'sls') {
     return (
       <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
@@ -128,6 +189,8 @@ export function SearchablePicker({
   noMatches,
   allLabel,
   clearSearchLabel,
+  extraGroups,
+  initialGroup,
   items,
   value,
   disabled,
@@ -140,15 +203,34 @@ export function SearchablePicker({
   const list = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState<number | null>(null)
-  const [activeGroup, setActiveGroup] = useState('all')
+  const [activeGroup, setActiveGroup] = useState(initialGroup ?? 'all')
 
-  const groups = collectGroups(items)
+  const groups = collectGroups(items, extraGroups)
   const hasGroups = groups.length >= 2
   const currentGroup = hasGroups && (activeGroup === 'all' || groups.some(g => g.id === activeGroup)) ? activeGroup : 'all'
   const totalGroupedCount = groups.reduce((sum, g) => sum + g.count, 0)
   const options = filterPickerOptions(items, query, hasGroups ? currentGroup : 'all')
   const showSections = hasGroups && currentGroup === 'all'
   const sections = showSections ? buildSections(options) : null
+  const activeGroupMeta = currentGroup === 'all' ? undefined : groups.find(g => g.id === currentGroup)
+  const noticeGroups = activeGroupMeta?.notice !== undefined
+    ? [activeGroupMeta]
+    : options.length === 0 || (showSections && query.trim() === '')
+      ? groups.filter(g => g.notice !== undefined && g.count === 0)
+      : []
+
+  const renderGroupNotice = (group: GroupMeta) => (
+    <div key={'notice-' + group.id} className="dsb-picker-notice" role="status" data-tone={group.tone}>
+      <span className="dsb-picker-notice-text">{group.notice}</span>
+      {group.onAction !== undefined && group.actionLabel !== undefined ? (
+        <button type="button" className="dsb-action dsb-picker-notice-btn"
+          onMouseDown={event => { event.preventDefault() }}
+          onClick={() => { group.onAction?.() }}>
+          {group.actionLabel}
+        </button>
+      ) : null}
+    </div>
+  )
 
   const optionId = (index: number) => id + '-option-' + String(index)
   const selected = items.find(item => item.value === value)
@@ -176,9 +258,16 @@ export function SearchablePicker({
       <div className="dsb-db-option-body">
         <div className="dsb-db-option-head">
           <span className="dsb-db-option-label">{item.label}</span>
-          {item.badge !== undefined && item.badge.length > 0
-            ? <span className="dsb-db-badge" data-tone={item.tone}>{item.badge}</span>
-            : null}
+          {(item.envBadge !== undefined && item.envBadge.length > 0) || (item.badge !== undefined && item.badge.length > 0) ? (
+            <span className="dsb-db-option-badges">
+              {item.envBadge !== undefined && item.envBadge.length > 0
+                ? <span className="dsb-db-env-badge">{item.envBadge}</span>
+                : null}
+              {item.badge !== undefined && item.badge.length > 0
+                ? <span className="dsb-db-badge" data-tone={item.tone}>{item.badge}</span>
+                : null}
+            </span>
+          ) : null}
         </div>
         {item.detail === undefined ? null : (
           <small className="dsb-db-option-detail" data-mono={item.tone === 'db' ? 'true' : undefined}>
@@ -284,7 +373,9 @@ export function SearchablePicker({
                 <CategoryIcon tone={group.tone} />
               </span>
               <span>{group.label}</span>
-              <span className="dsb-picker-tab-count">{group.count}</span>
+              <span className="dsb-picker-tab-count" data-warn={group.notice !== undefined && group.count === 0 ? 'true' : undefined}>
+                {group.notice !== undefined && group.count === 0 ? '!' : group.count}
+              </span>
             </button>
           ))}
         </div>
@@ -305,7 +396,8 @@ export function SearchablePicker({
           ))
           : options.map((item, index) => renderOption(item, index))}
       </div>
-      {options.length === 0 ? <div className="dsb-db-empty" role="status">{noMatches}</div> : null}
+      {noticeGroups.map(group => renderGroupNotice(group))}
+      {options.length === 0 && noticeGroups.length === 0 ? <div className="dsb-db-empty" role="status">{noMatches}</div> : null}
     </div>}
   </div>
 }

@@ -171,7 +171,13 @@ export function registerRoutes(deps: RouteDeps): () => void {
       void withCancellation(res, async signal => {
         const outcome = await deps.listTargets.connections(signal)
         const payload: ConnectionsPayload = outcome.ok
-          ? { ok: true, targets: outcome.targets }
+          ? {
+            ok: true,
+            targets: outcome.targets,
+            ...(outcome.warnings !== undefined && outcome.warnings.length > 0
+              ? { warnings: outcome.warnings }
+              : {}),
+          }
           : { ok: false, failure: outcome.failure }
         writeJson(res, outcome.ok ? 200 : 502, payload)
       })

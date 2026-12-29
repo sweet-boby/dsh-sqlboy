@@ -4,11 +4,12 @@
 
 ## 核心特性
 
-### 双数据源：数据库 + 阿里云 SLS
+### 三数据源：数据库 + 阿里云 SLS + 阿里云 DMS
 
 - **数据库（DBX MCP）**：接入 `dbx` MCP 服务器，支持 MySQL、MariaDB、PostgreSQL、StarRocks 等多引擎连接与数据库切换；支持一键在 DBX 桌面端打开查询或表。
 - **阿里云 SLS（`aliyun sls` CLI）**：自动跨地域发现 Project 与 Logstore，支持 **SQL 分析**（含 `set session mode=scan;`）、**SPL 扫描**与**日志检索**，提供时间范围选择（`last_15m` / `last_1h` / `last_6h` / `last_24h` / `last_3d` / `last_7d` / `today` / `yesterday` / 自定义）。
-- **分类连接选择器**：连接下拉框按「全部 / 数据库 / 阿里云 SLS」标签分类并带吸顶分组头，支持按名称、主机、引擎类型、地域与描述实时搜索；单侧不可用时自动隔离降级，互不影响。
+- **阿里云 DMS（浏览器会话，可选）**：复用已登录的 DMS 控制台会话，直接通过 `onequery` WebSocket 拉取结构化结果集（零 CSV 导出、不触碰用户标签页、不调用 `UpdateSqlConsoleCache`），默认启用独立只读锁。
+- **分类连接选择器**：连接下拉框按数据源分类并带吸顶分组头，支持按名称、主机、引擎类型、地域与描述实时搜索；单侧不可用时自动隔离降级，互不影响。
 
 ### 原地编辑与精准执行
 
@@ -34,9 +35,10 @@
           │  HTTP + per-boot token
 Host 路由 (/dsh-sqlboy/*) → 用例层 (ExecuteSql / ListTargets / Describe*)
           │
-  CompositeSqlGateway (按 sls: 前缀路由，单侧故障隔离)
+  CompositeSqlGateway (按 sls: / dms: 前缀路由，单侧故障隔离)
       ├── DbxSqlGateway ──▶ ctx.tools ──▶ dbx-mcp ──▶ 数据库
-      └── SlsSqlGateway ──▶ aliyun sls CLI ─────────▶ 阿里云 SLS
+      ├── SlsSqlGateway ──▶ aliyun sls CLI ─────────▶ 阿里云 SLS
+      └── DmsSqlGateway ──▶ CDP / Ego Lite ─────────▶ 阿里云 DMS (onequery WS)
 ```
 
 代码遵循单向 DDD 分层：`client` / `infrastructure` → `application` → `domain`，核心规则与传输/UI 解耦。
@@ -49,6 +51,9 @@ Host 路由 (/dsh-sqlboy/*) → 用例层 (ExecuteSql / ListTargets / Describe*)
 
 - **数据库**：DeepSeek Harness Web 环境已配置 `dbx` MCP 服务器。
 - **阿里云 SLS**：本机已安装 `aliyun` CLI、`aliyun-cli-sls` 插件并完成凭据配置（`aliyun configure`）。
+- **阿里云 DMS（可选）**：启用 `dms.enabled: true` 后，可使用以下任一浏览器通道登录 DMS 控制台：
+  - **Chrome CDP**：启动带调试端口的 Chrome（例如 `chrome --remote-debugging-port=9222`），并在浏览器中打开并登录 `https://dmsnext.console.aliyun.com/_console/sql-console`。
+  - **Ego Lite（`ego-browser`）**：安装 `ego-browser` CLI 后设为 `driver: ego-browser`（或保持 `driver: auto` 自动探测）。插件会创建独立的 `dsh-sqlboy-dms` TaskSpace，绝不接管用户现有标签页；需要登录时会自动 hand-off 等待完成。
 
 ### 安装与卸载
 
@@ -87,7 +92,23 @@ dsh plugin --profile web remove dsh-sqlboy
       defaultLogstore: null
       defaultTimeRange: last_1h
       timeoutMs: 60000
+    dms:
+      enabled: false         # 显式开启（默认关闭）
+      driver: auto           # auto | cdp | ego-browser
+      cdpUrl: null           # 例如 http://127.0.0.1:9222
+      cliPath: null          # 可选，ego-browser 可执行文件路径
+      readOnly: true         # 独立只读锁（即使全局 readOnly: false 仍拦截写/DDL）
+      prodOnly: false        # 设为 true 仅列出生产环境实例
+      columnMetadata: false  # 默认关闭，避免额外表结构查询
+      idleTimeoutMs: 900000  # 空闲后自动关闭插件自建标签页/TaskSpace
+      queryTimeoutMs: 60000
 ```
+
+## 阿里云 DMS 说明
+
+- **默认安全策略**：`dms.enabled` 默认 `false`；开启后 `dms.readOnly` 默认 `true`，即使全局 `readOnly: false`，DMS 连接仍会拒绝非只读语句和多语句执行，并在执行前经 `GetSqlConsolePrecheckResult` 复核授权、审核拦截与 `SqlType`。
+- **零 CSV / WebSocket 直连**：在浏览器页面上下文内通过 `onequery` WebSocket 接收 `META` / `ROWS` / `EOF` / `ERROR` 帧，避免触发控制台 CSV 下载或写入查询缓存。
+- **双模式自动选择**：`driver: auto` 下若配置了 `cdpUrl` 则优先走 CDP，否则探测到 `ego-browser` 时使用 Ego Lite，都未命中时回退到 `http://127.0.0.1:9222`。
 
 ## SLS 查询示例
 

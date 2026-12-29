@@ -49,7 +49,7 @@ async function boot(overrides = {}) {
   }
   const listTargets = overrides.listTargets ?? {
     async connections() { return { ok: true, targets: [] } },
-    async databases() { return { ok: true, databases: ['genesis'] } },
+    async databases() { return { ok: true, databases: ['app_db'] } },
   }
   const describeSeen = []
   const describeColumns = overrides.describeColumns ?? {
@@ -158,14 +158,14 @@ test('databases pass the connection id through', async () => {
   const app = await boot({
     listTargets: {
       async connections() { return { ok: true, targets: [] } },
-      async databases(connectionId) { asked = connectionId; return { ok: true, databases: ['genesis'] } },
+      async databases(connectionId) { asked = connectionId; return { ok: true, databases: ['app_db'] } },
     },
   })
   try {
     const response = await fetch(app.url + DATABASES_PATH + '?connectionId=c9', { headers: { [TOKEN_HEADER]: 'tok' } })
     assert.equal(response.status, 200)
     assert.equal(asked, 'c9')
-    assert.deepEqual((await response.json()).databases, ['genesis'])
+    assert.deepEqual((await response.json()).databases, ['app_db'])
   } finally {
     await app.close()
   }
@@ -287,7 +287,7 @@ test('columns enrich the headers without a token-less request getting through', 
 })
 
 test('columns pass the executed source and its target through, and answer inline', async () => {
-  const columns = [{ name: 'id', type: 'bigint(20)', nullable: false, defaultValue: null, comment: '主键ID', primaryKey: true, table: 'genesis.t' }]
+  const columns = [{ name: 'id', type: 'bigint(20)', nullable: false, defaultValue: null, comment: '主键ID', primaryKey: true, table: 'app_db.t' }]
   const app = await boot({
     describeColumns: {
       async run() { return { columns, attempted: 1, failures: [] } },
@@ -296,7 +296,7 @@ test('columns pass the executed source and its target through, and answer inline
   try {
     const response = await post(
       app.url + COLUMNS_PATH,
-      { sql: 'SELECT id FROM t', connectionId: 'c1', database: 'genesis' },
+      { sql: 'SELECT id FROM t', connectionId: 'c1', database: 'app_db' },
       { [TOKEN_HEADER]: 'tok' },
     )
     assert.equal(response.status, 200)
@@ -355,11 +355,11 @@ test('disposing the plugin unregisters every route', async () => {
 test('the schema route lists tables for an empty table list', async () => {
   const app = await boot()
   try {
-    const response = await post(app.url + SCHEMA_PATH, { connectionId: 'c1', database: 'genesis', tables: [] }, { [TOKEN_HEADER]: 'tok' })
+    const response = await post(app.url + SCHEMA_PATH, { connectionId: 'c1', database: 'app_db', tables: [] }, { [TOKEN_HEADER]: 'tok' })
     assert.equal(response.status, 200)
     const payload = await response.json()
     assert.deepEqual(payload.tables, [{ name: 't1', kind: 'BASE TABLE', comment: '表一' }])
-    assert.deepEqual(app.schemaSeen, [{ connectionId: 'c1', database: 'genesis', tables: [] }])
+    assert.deepEqual(app.schemaSeen, [{ connectionId: 'c1', database: 'app_db', tables: [] }])
   } finally {
     await app.close()
   }

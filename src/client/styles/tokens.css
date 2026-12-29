@@ -23,6 +23,10 @@
   --dsb-filter-accent: var(--dsw-alias-state-info-primary, #2563eb);
   --dsb-filter-soft: color-mix(in srgb, var(--dsb-filter-accent) 10%, var(--dsb-base));
   --dsb-filter-border: color-mix(in srgb, var(--dsb-filter-accent) 34%, var(--dsb-border));
+  --dsb-dms-accent: #0f766e;
+  --dsb-dms-soft: color-mix(in srgb, var(--dsb-dms-accent) 12%, var(--dsb-base));
+  --dsb-prod-accent: var(--dsb-danger);
+  --dsb-prod-soft: color-mix(in srgb, var(--dsb-prod-accent) 10%, var(--dsb-base));
   --dsb-sls-accent: var(--dsw-alias-state-warning-primary, #d97706);
   --dsb-sls-soft: color-mix(in srgb, var(--dsb-sls-accent) 12%, var(--dsb-base));
   --dsb-danger: var(--dsw-alias-state-error-primary, #dc2626);

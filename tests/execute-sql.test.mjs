@@ -103,3 +103,40 @@ test('allows SLS search, SPL, and scan-mode SQL under readOnly and forwards SLS 
   assert.equal(commentOnly.ok, false)
   assert.equal(commentOnly.failure.code, 'empty-sql')
 })
+
+test('locks DMS connections to read-only single statements even when global readOnly is false', async () => {
+  const gateway = fakeGateway()
+  const policy = { readOnly: false, maxRows: 100, maxRowsCeiling: 1000, maxStatements: 5 }
+  const run = new ExecuteSql(gateway, policy)
+
+  for (const sql of ['DELETE FROM orders', 'DROP TABLE orders', 'SET autocommit = 0', '/* unknown */ FOOBAR']) {
+    const outcome = await run.run(
+      { sql, connectionId: 'dms:inst-1:mysql', database: 'app_db', maxRows: null },
+      new AbortController().signal,
+    )
+    assert.equal(outcome.ok, false)
+    assert.equal(outcome.failure.code, 'read-only-blocked')
+  }
+
+  const batch = await run.run(
+    { sql: 'SELECT 1; SELECT 2', connectionId: 'dms:inst-1:mysql', database: 'app_db', maxRows: null },
+    new AbortController().signal,
+  )
+  assert.equal(batch.ok, false)
+  assert.equal(batch.failure.code, 'too-many-statements')
+
+  const allowed = await run.run(
+    { sql: 'SELECT 1', connectionId: 'dms:inst-1:mysql', database: 'app_db', maxRows: null },
+    new AbortController().signal,
+  )
+  assert.equal(allowed.ok, true)
+  assert.equal(gateway.calls.length, 1)
+
+  const dmsWritable = new ExecuteSql(gateway, { ...policy, dmsReadOnly: false })
+  const writeOutcome = await dmsWritable.run(
+    { sql: 'UPDATE orders SET status = 1 WHERE id = 1', connectionId: 'dms:inst-1:mysql', database: 'app_db', maxRows: null },
+    new AbortController().signal,
+  )
+  assert.equal(writeOutcome.ok, true)
+  assert.equal(gateway.calls.length, 2)
+})

@@ -19,6 +19,7 @@ import { formatCellJson, highlightCellJson } from './cell-json.js'
 import { ResultToolbar } from './result-view.js'
 import { fitColumnWidth, isNumericType, looksNumeric } from '../domain/column-fit.js'
 import type { ColumnMeta } from '../domain/column-meta.js'
+import { isDmsConnectionId } from '../domain/dms-target.js'
 import type { ResultCell, ResultSet } from '../domain/result-set.js'
 import { canPushdownSelect, identifierQuoteForEngine, sqlLiteral } from '../domain/sql-pushdown.js'
 import type { PushdownFilter, PushdownSort, PushdownSpec } from '../domain/sql-pushdown.js'
@@ -562,6 +563,7 @@ export class ResultPanel {
     const target = this.tableTarget
     const canPushdown = this.pushdown !== undefined
       && target?.engine !== 'sls'
+      && !isDmsConnectionId(target?.connectionId ?? '')
       && target?.baseSql !== undefined
       && canPushdownSelect(target.baseSql)
       && (result.truncated || target.pushdownActive === true)

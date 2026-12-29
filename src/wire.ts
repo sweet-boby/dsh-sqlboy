@@ -7,7 +7,7 @@
  */
 
 import type { ColumnMeta } from './domain/column-meta.js'
-import type { ConnectionTarget, ResultSet, SqlFailure } from './domain/result-set.js'
+import type { ConnectionTarget, ResultSet, SqlFailure, SqlFailureCode } from './domain/result-set.js'
 import type { TableInfo } from './domain/table-meta.js'
 
 /** Path the browser reads runner facts and its request token from. */
@@ -54,11 +54,29 @@ export interface RunnerConfig {
     readonly defaultLogstore: string | null
     readonly defaultTimeRange: string
   } | undefined
+  /** Aliyun DMS settings advertised to the card. */
+  readonly dms?: {
+    readonly enabled: boolean
+    readonly driver: 'auto' | 'cdp' | 'ego-browser'
+    readonly readOnly: boolean
+    readonly columnMetadata: boolean
+  } | undefined
+}
+
+/** Non-fatal warning from one gateway that failed during partial connection discovery. */
+export interface ConnectionWarning {
+  readonly source: 'dbx' | 'sls' | 'dms'
+  readonly code: SqlFailureCode
+  readonly detail: string
 }
 
 /** Connections response. */
 export type ConnectionsPayload =
-  | { readonly ok: true; readonly targets: readonly ConnectionTarget[] }
+  | {
+    readonly ok: true
+    readonly targets: readonly ConnectionTarget[]
+    readonly warnings?: readonly ConnectionWarning[] | undefined
+  }
   | { readonly ok: false; readonly failure: SqlFailure }
 
 /** Databases response. */
@@ -168,6 +186,11 @@ export interface HealthPayload {
     readonly enabled: boolean
     readonly available: boolean
     readonly cliPath: string | null
+  } | undefined
+  readonly dms?: {
+    readonly enabled: boolean
+    readonly available: boolean
+    readonly driver: string | null
   } | undefined
 }
 

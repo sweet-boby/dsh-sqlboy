@@ -19,6 +19,7 @@ import type { Root } from 'react-dom/client'
 import { CardView } from './card-view.js'
 import type { CardBannerError } from './card-view.js'
 import type { ColumnMeta } from '../domain/column-meta.js'
+import { extractDmsDirective, isDmsConnectionId, isProdEnvType } from '../domain/dms-target.js'
 import type { ConnectionTarget } from '../domain/result-set.js'
 import { isSlsConnectionId, looksLikeSlsQuery, parseSlsQuery } from '../domain/sls-query.js'
 import { isDraftModified } from '../domain/sql-draft.js'
@@ -91,6 +92,7 @@ export class SqlCard {
   private loadingDatabases = false
   private connectionError: CardBannerError | null = null
   private databaseError: string | null = null
+  private dmsAuthRequired = false
   private maxRows: number
   private readonly rowLimitOptions: readonly number[]
   private timeRange: string
@@ -188,17 +190,23 @@ export class SqlCard {
     this.editor?.refreshRunButtons()
     const modified = isDraftModified(this.draft, this.sql)
     const isSls = this.isSlsTarget()
+    const isDms = this.isDmsTarget()
+    const targetInfo = this.targets.find(item => item.id === this.connection)
     const effective = this.effectiveSql()
     const slsInfo = isSls ? parseSlsQuery(effective) : null
     const info = classifySql(effective)
-    const refused = !isSls && this.deps.config.readOnly && info.kind !== 'read'
+    const dmsReadOnly = this.deps.config.dms?.readOnly !== false
+    const refused = !isSls && (isDms ? dmsReadOnly : this.deps.config.readOnly) && info.kind !== 'read'
     const statement = info.statements > 1 ? String(info.statements) + ' ' + d.statements : info.keyword || 'SQL'
     const slsChip = slsInfo === null
       ? ''
       : slsInfo.mode === 'sql' ? d.slsModeSql : slsInfo.mode === 'spl' ? d.slsModeSpl : d.slsModeSearch
+    const dmsChip = isProdEnvType(targetInfo?.env) ? d.dmsProdReadOnly : d.dmsReadOnly
     const chip = this.selectionBlocked
       ? d.ambiguousSelection
-      : isSls ? slsChip : statement + ' · ' + (this.deps.config.readOnly ? d.readOnly : d.writable)
+      : isSls ? slsChip
+        : isDms ? (dmsReadOnly ? dmsChip : statement + ' · ' + d.writable)
+          : statement + ' · ' + (this.deps.config.readOnly ? d.readOnly : d.writable)
     const shortcutHint = this.selectionBlocked
       ? d.ambiguousSelection
       : !isSls && this.selection === null && info.statements > 1 ? d.multiStatementHint : d.runHint
@@ -210,7 +218,7 @@ export class SqlCard {
       originalToolbar: this.toolbarMount.parentElement === null ? null : this.toolbarMount,
       open: this.open,
       modified,
-      catalogHint: !isSls && this.open && this.deps.catalog.enabled && !this.loadingDatabases && target.connectionId !== '' && target.database === null,
+      catalogHint: !isSls && !isDms && this.open && this.deps.catalog.enabled && !this.loadingDatabases && target.connectionId !== '' && target.database === null,
       label: this.fence.label ?? (isSls ? 'sls' : 'sql'),
       busy: this.controller !== null,
       selectionBlocked: this.selectionBlocked,
@@ -228,7 +236,9 @@ export class SqlCard {
       rowLimitOptions: this.rowLimitOptions,
       connectionError: this.connectionError,
       databaseError: this.databaseError,
+      dmsAuthRequired: this.dmsAuthRequired,
       dbxStatus: this.dbxStatus,
+      isDms,
       isSls,
       timeRange: this.timeRange,
       onShortcut: this.onShortcut,
@@ -319,6 +329,10 @@ export class SqlCard {
     return id.length > 0 ? isSlsConnectionId(id) : this.fence.isSls === true
   }
 
+  private isDmsTarget(id = this.connection): boolean {
+    return isDmsConnectionId(id)
+  }
+
   private effectiveSql(): string {
     return this.selection ?? (this.open ? this.draft ?? this.sql : this.sql)
   }
@@ -362,6 +376,7 @@ export class SqlCard {
   private canRunStatement(): boolean {
     return !this.disposed && this.controller === null && !this.loadingDatabases && this.connection !== ''
       && !(this.isSlsTarget() && this.database === '')
+      && !(this.isDmsTarget() && this.database === '')
   }
 
   /** Switch the SQL source without losing the draft or undo history. */
@@ -454,7 +469,18 @@ export class SqlCard {
       this.render()
       return
     }
-    this.connectionError = null
+    const dmsWarning = payload.warnings?.find(warning => warning.source === 'dms' && warning.code === 'auth-required')
+    this.dmsAuthRequired = dmsWarning !== undefined
+    const dmsDirective = extractDmsDirective(this.sql)
+    const hasDmsTarget = payload.targets.some(target => target.source === 'dms' || isDmsConnectionId(target.id))
+    if (dmsDirective.target !== null && this.dmsAuthRequired && !hasDmsTarget) {
+      this.connectionError = {
+        headline: failureHeadline(d, 'auth-required'),
+        detail: failureDetail(d, 'auth-required', dmsWarning?.detail ?? '', this.deps.config.maxStatements),
+      }
+    } else {
+      this.connectionError = null
+    }
     if (payload.targets.length === 0) {
       this.targets = []
       this.connection = ''
@@ -471,6 +497,7 @@ export class SqlCard {
     } else {
       const parsed = parseSlsQuery(this.sql)
       const wantsSls = this.fence.isSls === true || parsed.project !== null || parsed.logstore !== null
+      const wantsDms = !wantsSls && dmsDirective.target !== null
       if (wantsSls) {
         const slsTargets = this.targets.filter(target => target.type === 'sls')
         const directiveMatch = parsed.project === null
@@ -482,12 +509,28 @@ export class SqlCard {
         const defaultProject = this.deps.config.sls?.defaultProject ?? null
         const defaultMatch = defaultProject === null ? undefined : slsTargets.find(target => target.name === defaultProject)
         this.connection = directiveMatch?.id ?? rememberedMatch?.id ?? defaultMatch?.id ?? slsTargets[0]?.id ?? this.targets[0]?.id ?? ''
+      } else if (wantsDms) {
+        const dmsTargets = this.targets.filter(target => target.source === 'dms' || isDmsConnectionId(target.id))
+        const needle = dmsDirective.target?.trim().toLowerCase() ?? ''
+        const directiveMatch = needle === ''
+          ? undefined
+          : needle === 'prod'
+            ? dmsTargets.find(target => isProdEnvType(target.env))
+            : dmsTargets.find(target =>
+              target.id.toLowerCase() === needle
+              || target.name.toLowerCase() === needle
+              || (target.env ?? '').toLowerCase() === needle)
+              ?? dmsTargets.find(target => target.name.toLowerCase().includes(needle))
+        const remembered = this.databasePrefs.lastDmsConnection()
+        const rememberedMatch = remembered === null ? undefined : dmsTargets.find(target => target.id === remembered)
+        this.connection = directiveMatch?.id ?? rememberedMatch?.id ?? dmsTargets[0]?.id ?? this.targets[0]?.id ?? ''
       } else {
         const remembered = this.databasePrefs.lastConnection()
         const configured = this.deps.config.defaultConnectionId
         const match = [remembered, configured]
           .find((id): id is string => id !== null && this.targets.some(target => target.id === id))
-        this.connection = match ?? this.targets.find(target => target.type !== 'sls')?.id ?? this.targets[0]?.id ?? ''
+        const firstDbx = this.targets.find(target => target.type !== 'sls' && target.source !== 'dms' && !isDmsConnectionId(target.id))
+        this.connection = match ?? firstDbx?.id ?? this.targets[0]?.id ?? ''
       }
     }
     if (!keepCurrent || this.databases.length === 0 || this.databaseError !== null) {
@@ -549,11 +592,15 @@ export class SqlCard {
     this.render()
     if (connectionId === '') return
     const isSls = this.isSlsTarget(connectionId)
+    const isDms = this.isDmsTarget(connectionId)
     const parsed = isSls ? parseSlsQuery(this.sql) : null
+    const dmsDirective = isDms ? extractDmsDirective(this.sql) : null
     const remembered = this.databasePrefs.get(connectionId)
     const wanted = isSls
       ? parsed?.logstore ?? (remembered === undefined ? this.deps.config.sls?.defaultLogstore ?? null : remembered)
-      : remembered === undefined ? this.deps.config.defaultDatabase : remembered
+      : isDms
+        ? dmsDirective?.database ?? (remembered === undefined ? null : remembered)
+        : remembered === undefined ? this.deps.config.defaultDatabase : remembered
     const payload = await listDatabases(connectionId).catch((error: unknown) => ({
       ok: false as const,
       failure: { code: 'gateway-error' as const, detail: error instanceof Error ? error.message : String(error) },
@@ -567,7 +614,7 @@ export class SqlCard {
       this.databases = wanted === null ? [] : [wanted]
     }
     if (wanted !== null && this.databases.includes(wanted)) this.database = wanted
-    else if (isSls && this.databases.length > 0) this.database = this.databases[0] ?? ''
+    else if ((isSls || isDms) && this.databases.length > 0) this.database = this.databases[0] ?? ''
     else if (wanted !== null && remembered !== undefined) this.databasePrefs.set(connectionId, null)
     this.loadingDatabases = false
     this.refreshEditorTarget()
@@ -597,7 +644,7 @@ export class SqlCard {
       return
     }
     if (this.disposed || this.loadingDatabases || this.connection === '') return
-    if (this.isSlsTarget() && this.database === '') return
+    if ((this.isSlsTarget() || this.isDmsTarget()) && this.database === '') return
     const connectionId = this.connection
     const selectionChanged = this.syncSelection()
     if (statement === undefined && this.selectionBlocked) {
@@ -632,6 +679,7 @@ export class SqlCard {
     this.panel.showBusy()
     const targetInfo = this.targets.find(target => target.id === connectionId)
     const isSls = this.isSlsTarget(connectionId)
+    const isDms = this.isDmsTarget(connectionId)
     try {
       const payload = await executeSql({
         sql,
@@ -658,9 +706,12 @@ export class SqlCard {
         if (inlineMeta.length > 0) {
           this.panel.setColumnMeta(inlineMeta)
         }
-        if (this.deps.config.columnMetadata === undefined) {
+        const shouldEnrich = isDms
+          ? this.deps.config.dms?.columnMetadata === true
+          : this.deps.config.columnMetadata === true
+        if (!isDms && this.deps.config.columnMetadata === undefined) {
           this.panel.setColumnMetaStale()
-        } else if (this.deps.config.columnMetadata && payload.result.columns.length > 0) {
+        } else if (shouldEnrich && payload.result.columns.length > 0) {
           void this.enrich(meta.baseSql, connectionId, database, inlineMeta)
         }
       } else {

@@ -10,10 +10,10 @@ import {
 } from '../lib/domain/sls-query.js'
 
 test('connection id round-trips region and project', () => {
-  const id = encodeSlsConnectionId('k8s-log-abc', 'cn-beijing')
-  assert.equal(id, 'sls:cn-beijing:k8s-log-abc')
+  const id = encodeSlsConnectionId('app-logs-demo', 'cn-beijing')
+  assert.equal(id, 'sls:cn-beijing:app-logs-demo')
   assert.equal(isSlsConnectionId(id), true)
-  assert.deepEqual(decodeSlsConnectionId(id), { region: 'cn-beijing', project: 'k8s-log-abc' })
+  assert.deepEqual(decodeSlsConnectionId(id), { region: 'cn-beijing', project: 'app-logs-demo' })
 
   const bare = encodeSlsConnectionId('my-proj', null)
   assert.equal(bare, 'sls::my-proj')

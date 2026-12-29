@@ -9,11 +9,13 @@
  * @module dsh-sqlboy/client/prefs
  */
 
+import { isDmsConnectionId } from '../domain/dms-target.js'
 import { isSlsConnectionId } from '../domain/sls-query.js'
 
 /** Storage key holding the connection-id to database map. */
 const STORAGE_KEY = 'dsh-sqlboy/databases'
 const CONNECTION_KEY = 'dsh-sqlboy/connection'
+const DMS_CONNECTION_KEY = 'dsh-sqlboy/dms-connection'
 const SLS_CONNECTION_KEY = 'dsh-sqlboy/sls-connection'
 const SLS_TIME_RANGE_KEY = 'dsh-sqlboy/sls-time-range'
 
@@ -26,6 +28,10 @@ export interface DatabasePrefs {
   lastConnection(): string | null
   /** @param connectionId - the connection selected in the picker. */
   setConnection(connectionId: string): void
+  /** @returns The last explicitly selected DMS connection id. */
+  lastDmsConnection(): string | null
+  /** @param connectionId - the DMS connection id selected in the picker. */
+  setDmsConnection(connectionId: string): void
   /** @returns The last explicitly selected SLS project connection id. */
   lastSlsConnection(): string | null
   /** @param connectionId - the SLS project connection id selected in the picker. */
@@ -99,13 +105,21 @@ export function createDatabasePrefs(storage: Storage | undefined): DatabasePrefs
     }
   }
   const setConnection = (connectionId: string): void => {
-    writeKey(isSlsConnectionId(connectionId) ? SLS_CONNECTION_KEY : CONNECTION_KEY, connectionId)
+    if (isDmsConnectionId(connectionId)) writeKey(DMS_CONNECTION_KEY, connectionId)
+    else if (isSlsConnectionId(connectionId)) writeKey(SLS_CONNECTION_KEY, connectionId)
+    else writeKey(CONNECTION_KEY, connectionId)
   }
   return {
     lastConnection() {
       return readKey(CONNECTION_KEY)
     },
     setConnection,
+    lastDmsConnection() {
+      return readKey(DMS_CONNECTION_KEY)
+    },
+    setDmsConnection(connectionId: string): void {
+      writeKey(DMS_CONNECTION_KEY, connectionId)
+    },
     lastSlsConnection() {
       return readKey(SLS_CONNECTION_KEY)
     },

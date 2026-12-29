@@ -45,8 +45,8 @@ test('the database argument is omitted when no database is chosen', async () => 
 test('a chosen database travels as its own argument', async () => {
   const invoker = fakeInvoker(() => ({ ok: true, text: RESULT_TEXT }))
   const gateway = new DbxSqlGateway({ invoker, serverName: 'dbx' })
-  await gateway.execute({ sql: 'SELECT 1', connectionId: 'c1', database: 'genesis', maxRows: 10 }, signal())
-  assert.equal(invoker.calls[0].arguments.database, 'genesis')
+  await gateway.execute({ sql: 'SELECT 1', connectionId: 'c1', database: 'app_db', maxRows: 10 }, signal())
+  assert.equal(invoker.calls[0].arguments.database, 'app_db')
 })
 
 test('a parsed result becomes the gateway result, flags included', async () => {
@@ -96,13 +96,13 @@ test('databases decode from the name column', async () => {
   const text = [
     '| database |',
     '|---|',
-    '| genesis |',
-    '| nova |',
+    '| app_db |',
+    '| analytics_db |',
     '(2 rows, 3ms)',
   ].join('\n')
   const invoker = fakeInvoker(() => ({ ok: true, text }))
   const gateway = new DbxSqlGateway({ invoker, serverName: 'dbx' })
-  assert.deepEqual(await gateway.listDatabases('c1', signal()), ['genesis', 'nova'])
+  assert.deepEqual(await gateway.listDatabases('c1', signal()), ['app_db', 'analytics_db'])
 })
 
 test('an invoker failure keeps its code and verbatim detail', async () => {
@@ -129,9 +129,9 @@ test('a statement with no rows answers with its affected count', async () => {
 })
 
 test('a database list rendered as bullets still decodes', async () => {
-  const invoker = fakeInvoker(() => ({ ok: true, text: '连接 c1 上的库：\n- genesis\n- nova' }))
+  const invoker = fakeInvoker(() => ({ ok: true, text: '连接 c1 上的库：\n- app_db\n- analytics_db' }))
   const gateway = new DbxSqlGateway({ invoker, serverName: 'dbx' })
-  assert.deepEqual(await gateway.listDatabases('c1', signal()), ['连接 c1 上的库：', 'genesis', 'nova'].slice(1))
+  assert.deepEqual(await gateway.listDatabases('c1', signal()), ['连接 c1 上的库：', 'app_db', 'analytics_db'].slice(1))
 })
 
 // The real shape dbx_describe_table answers with.
@@ -148,28 +148,28 @@ test('describing a table asks the catalog for the bare name and its schema', asy
   const invoker = fakeInvoker(() => ({ ok: true, text: DESCRIBE_TEXT }))
   const gateway = new DbxSqlGateway({ invoker, serverName: 'dbx' })
   await gateway.describeTable(
-    { connectionId: 'c1', database: 'nova', table: { schema: 'genesis', table: 'media_ad_account', qualified: 'genesis.media_ad_account' } },
+    { connectionId: 'c1', database: 'analytics_db', table: { schema: 'app_db', table: 'orders', qualified: 'app_db.orders' } },
     signal(),
   )
   assert.equal(invoker.calls[0].name, 'mcp__dbx__dbx_describe_table')
-  assert.deepEqual(invoker.calls[0].arguments, { connection_id: 'c1', table: 'media_ad_account', database: 'genesis' })
+  assert.deepEqual(invoker.calls[0].arguments, { connection_id: 'c1', table: 'orders', database: 'app_db' })
 })
 
 test('an unqualified table falls back to the database the run used', async () => {
   const invoker = fakeInvoker(() => ({ ok: true, text: DESCRIBE_TEXT }))
   const gateway = new DbxSqlGateway({ invoker, serverName: 'dbx' })
   await gateway.describeTable(
-    { connectionId: 'c1', database: 'genesis', table: { schema: null, table: 'media_ad_account', qualified: 'media_ad_account' } },
+    { connectionId: 'c1', database: 'app_db', table: { schema: null, table: 'orders', qualified: 'orders' } },
     signal(),
   )
-  assert.equal(invoker.calls[0].arguments.database, 'genesis')
+  assert.equal(invoker.calls[0].arguments.database, 'app_db')
 })
 
 test('a described table becomes column facts, primary key and nullability included', async () => {
   const invoker = fakeInvoker(() => ({ ok: true, text: DESCRIBE_TEXT }))
   const gateway = new DbxSqlGateway({ invoker, serverName: 'dbx' })
   const columns = await gateway.describeTable(
-    { connectionId: 'c1', database: null, table: { schema: null, table: 't', qualified: 'genesis.t' } },
+    { connectionId: 'c1', database: null, table: { schema: null, table: 't', qualified: 'app_db.t' } },
     signal(),
   )
   assert.deepEqual(columns[0], {
@@ -179,7 +179,7 @@ test('a described table becomes column facts, primary key and nullability includ
     defaultValue: null,
     comment: '主键ID',
     primaryKey: true,
-    table: 'genesis.t',
+    table: 'app_db.t',
   })
   assert.equal(columns[1].nullable, false)
   assert.equal(columns[1].primaryKey, false)
@@ -282,9 +282,9 @@ test('table DDL stitches truncated chunks via cell_char_offset', async () => {
 test('desktop handoff calls dbx_execute_and_show and dbx_open_table', async () => {
   const invoker = fakeInvoker(() => ({ ok: true, text: 'Opened in DBX' }))
   const gateway = new DbxSqlGateway({ invoker, serverName: 'dbx' })
-  assert.equal(await gateway.executeAndShow({ sql: 'SELECT 1', connectionId: 'c1', database: 'genesis' }, signal()), 'Opened in DBX')
+  assert.equal(await gateway.executeAndShow({ sql: 'SELECT 1', connectionId: 'c1', database: 'app_db' }, signal()), 'Opened in DBX')
   assert.equal(invoker.calls[0].name, 'mcp__dbx__dbx_execute_and_show')
-  assert.deepEqual(invoker.calls[0].arguments, { connection_id: 'c1', sql: 'SELECT 1', database: 'genesis' })
+  assert.deepEqual(invoker.calls[0].arguments, { connection_id: 'c1', sql: 'SELECT 1', database: 'app_db' })
 
   assert.equal(await gateway.openTable({
     connectionId: 'c1', database: 'default', table: { schema: 'analytics', table: 'events', qualified: 'analytics.events' },

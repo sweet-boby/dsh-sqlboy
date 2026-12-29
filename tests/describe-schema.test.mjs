@@ -10,9 +10,9 @@ test('an empty table list asks for the database listing', async () => {
   const seen = []
   const gateway = { async listTables(command) { seen.push(command); return [{ name: 't1', kind: '', comment: '' }] } }
   const outcome = await new DescribeSchema(gateway, { enabled: true, maxTables: 8 })
-    .run({ connectionId: 'c1', database: 'genesis', tables: [] }, signal())
+    .run({ connectionId: 'c1', database: 'app_db', tables: [] }, signal())
   assert.deepEqual(outcome.tables, [{ name: 't1', kind: '', comment: '' }])
-  assert.deepEqual(seen, [{ connectionId: 'c1', database: 'genesis' }])
+  assert.deepEqual(seen, [{ connectionId: 'c1', database: 'app_db' }])
 })
 
 test('named tables are described once each, failures reported verbatim', async () => {

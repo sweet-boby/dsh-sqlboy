@@ -1,10 +1,11 @@
 import { useState, type RefCallback } from 'react'
 import { createPortal } from 'react-dom'
+import { isDmsConnectionId, isProdEnvType } from '../domain/dms-target.js'
 import type { ConnectionTarget } from '../domain/result-set.js'
 import { isSlsConnectionId, SLS_TIME_RANGE_PRESETS } from '../domain/sls-query.js'
 import type { CopyKey } from './i18n.js'
 import type { GridCopy } from './grid.js'
-import { SearchablePicker } from './searchable-picker.js'
+import { SearchablePicker, type PickerExtraGroup } from './searchable-picker.js'
 
 const TIME_RANGE_LABELS: Record<(typeof SLS_TIME_RANGE_PRESETS)[number], CopyKey> = {
   last_15m: 'timeLast15m',
@@ -23,6 +24,7 @@ function isPresetTimeRange(value: string): value is (typeof SLS_TIME_RANGE_PRESE
 
 const ENGINE_LABELS: Record<string, string> = {
   mysql: 'MySQL',
+  adb_mysql: 'ADB',
   mariadb: 'MariaDB',
   postgres: 'PostgreSQL',
   postgresql: 'PostgreSQL',
@@ -76,7 +78,9 @@ export interface CardViewProps {
   readonly rowLimitOptions?: readonly number[] | undefined
   readonly connectionError?: CardBannerError | null | undefined
   readonly databaseError?: string | null | undefined
+  readonly dmsAuthRequired?: boolean | undefined
   readonly dbxStatus?: 'idle' | 'busy' | 'ok' | 'error' | undefined
+  readonly isDms?: boolean | undefined
   readonly isSls?: boolean | undefined
   readonly timeRange?: string | undefined
   onShortcut(event: KeyboardEvent): void
@@ -95,16 +99,31 @@ export interface CardViewProps {
 export function CardView({ copy: d, ...p }: CardViewProps) {
   const [customMode, setCustomMode] = useState(false)
   const isSls = p.isSls === true || isSlsConnectionId(p.connection)
+  const isDms = p.isDms === true || isDmsConnectionId(p.connection)
+  const selectedTarget = p.targets.find(target => target.id === p.connection)
+  const isDmsProd = isDms && isProdEnvType(selectedTarget?.env)
   const currentTimeRange = p.timeRange ?? 'last_1h'
   const showCustomInput = customMode || !isPresetTimeRange(currentTimeRange)
   const run = p.busy ? d.cancel : p.selected ? d.runSelection : d.run
   const rowLimits = p.rowLimitOptions ?? []
   const bannerError = p.connectionError ?? (p.databaseError ? { headline: d.databaseLoadFailed, detail: p.databaseError } : null)
+  const extraGroups: readonly PickerExtraGroup[] = p.dmsAuthRequired === true
+    ? [{
+      id: 'dms',
+      label: d.categoryDms,
+      tone: 'dms',
+      notice: d.authRequired,
+      ...(p.onRefreshConnections === undefined ? {} : {
+        actionLabel: p.loadingTargets ? d.reconnecting : d.refreshConnections,
+        onAction: p.onRefreshConnections,
+      }),
+    }]
+    : []
   const toolbar = (
     <div className="dsb-bar" onKeyDown={event => { p.onShortcut(event.nativeEvent) }}>
       <div className="dsb-run-controls">
         <button type="button" className="dsb-run" data-busy={p.busy} title={p.busy ? d.cancel : d.runHint}
-          disabled={!p.busy && (p.selectionBlocked || p.loadingDatabases || p.connection === '' || (isSls && p.database === ''))}
+          disabled={!p.busy && (p.selectionBlocked || p.loadingDatabases || p.connection === '' || ((isSls || isDms) && p.database === ''))}
           onMouseDown={event => { event.preventDefault() }} onClick={p.onRun}>
           <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="currentColor">
             {p.busy ? <rect x="3" y="3" width="10" height="10" rx="1.5" /> : <path d="M4 2.8a.7.7 0 0 1 1.1-.6l8 5.2a.7.7 0 0 1 0 1.2l-8 5.2a.7.7 0 0 1-1.1-.6z" />}
@@ -119,8 +138,23 @@ export function CardView({ copy: d, ...p }: CardViewProps) {
       <div className="dsb-targets">
         <SearchablePicker label={d.connection} placeholder={p.loadingTargets ? d.loadingTargets : d.noConnections}
           searchLabel={d.searchConnections} noMatches={d.noMatchingConnections}
-          allLabel={d.categoryAll} clearSearchLabel={d.clearSearch} value={p.connection}
+          allLabel={d.categoryAll} clearSearchLabel={d.clearSearch} extraGroups={extraGroups} value={p.connection}
           items={p.targets.map(target => {
+            if (target.source === 'dms' || isDmsConnectionId(target.id)) {
+              const detail = target.host === null
+                ? target.description ?? undefined
+                : target.host + (target.port === null ? '' : ':' + target.port)
+              return {
+                value: target.id,
+                label: target.name,
+                group: 'dms',
+                groupLabel: d.categoryDms,
+                ...(target.type ? { badge: formatEngineBadge(target.type) } : {}),
+                ...(isProdEnvType(target.env) ? { envBadge: d.envProd } : {}),
+                tone: 'dms' as const,
+                ...(detail === undefined || detail === '' ? {} : { detail }),
+              }
+            }
             if (target.type === 'sls') {
               return {
                 value: target.id,
@@ -142,17 +176,21 @@ export function CardView({ copy: d, ...p }: CardViewProps) {
               ...(target.host === null ? {} : { detail: target.host + (target.port === null ? '' : ':' + target.port) }),
             }
           })}
-          disabled={p.busy || p.targets.length === 0} onChange={p.onConnection} />
+          disabled={p.busy || (p.targets.length === 0 && p.dmsAuthRequired !== true)} onChange={p.onConnection} />
         <SearchablePicker key={p.connection}
           label={isSls ? d.slsLogstore : d.database}
-          placeholder={isSls ? (p.loadingDatabases ? d.loadingLogstores : d.selectLogstore) : (p.loadingDatabases ? d.loadingDatabases : d.defaultDatabase)}
+          placeholder={isSls
+            ? (p.loadingDatabases ? d.loadingLogstores : d.selectLogstore)
+            : isDms
+              ? (p.loadingDatabases ? d.loadingDatabases : d.database)
+              : (p.loadingDatabases ? d.loadingDatabases : d.defaultDatabase)}
           searchLabel={isSls ? d.searchLogstores : d.searchDatabases}
           noMatches={isSls ? d.noMatchingLogstores : d.noMatchingDatabases}
           clearSearchLabel={d.clearSearch}
           value={p.database}
           items={p.loadingDatabases
             ? []
-            : isSls
+            : (isSls || isDms)
               ? p.databases.map(name => ({ value: name, label: name }))
               : [{ value: '', label: d.defaultDatabase, showOnlyWithoutSearch: true },
                 ...p.databases.map(name => ({ value: name, label: name }))]}
@@ -192,12 +230,13 @@ export function CardView({ copy: d, ...p }: CardViewProps) {
           }}>
           {rowLimits.map(limit => <option key={limit} value={String(limit)}>{String(limit)} {d.rows}</option>)}
         </select> : null}
-        {!isSls && p.onOpenInDbx !== undefined && p.connection !== '' && !p.refused ? <button type="button" className="dsb-action dsb-dbx-btn"
+        {!isSls && !isDms && p.onOpenInDbx !== undefined && p.connection !== '' && !p.refused ? <button type="button" className="dsb-action dsb-dbx-btn"
           disabled={p.busy || p.dbxStatus === 'busy'} title={d.openInDbx} onClick={p.onOpenInDbx}>
           {p.dbxStatus === 'ok' ? d.openedInDbx : d.openInDbx}
         </button> : null}
       </div>
-      <span className="dsb-chip" data-tone={p.refused || p.dbxStatus === 'error' ? 'warn' : undefined} title={p.chipHint}>
+      <span className="dsb-chip" data-tone={p.refused || isDmsProd || p.dbxStatus === 'error' ? 'warn' : isDms ? 'dms' : undefined}
+        data-env={isDmsProd ? 'prod' : undefined} title={p.chipHint}>
         {p.dbxStatus === 'error' ? d.openInDbxFailed : p.chip}
       </span>
     </div>

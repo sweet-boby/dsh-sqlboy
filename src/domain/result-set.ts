@@ -53,6 +53,8 @@ export type SqlFailureCode =
   | 'too-many-statements'
   | 'tool-unavailable'
   | 'unauthorized'
+  | 'auth-required'
+  | 'permission-denied'
   | 'gateway-error'
   | 'cancelled'
 
@@ -88,4 +90,8 @@ export interface ConnectionTarget {
   readonly database: string | null
   /** Optional human-readable description (e.g. SLS project description). */
   readonly description?: string | null | undefined
+  /** Optional gateway origin of the target. */
+  readonly source?: 'dbx' | 'sls' | 'dms' | undefined
+  /** Optional environment label (e.g. 'product', 'dev'). */
+  readonly env?: string | null | undefined
 }

@@ -21,3 +21,14 @@
           # defaultLogstore: null
           defaultTimeRange: last_1h
           timeoutMs: 60000
+        # Optional Aliyun DMS browser integration (opt-in; read-only locked by default).
+        dms:
+          enabled: false
+          # driver: auto           # auto | cdp | ego-browser
+          # cdpUrl: http://127.0.0.1:9222
+          # cliPath: null          # Optional path to ego-browser binary
+          readOnly: true
+          prodOnly: false
+          columnMetadata: false
+          idleTimeoutMs: 900000
+          queryTimeoutMs: 60000

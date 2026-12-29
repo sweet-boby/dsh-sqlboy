@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { DescribeColumns } from '../lib/application/describe-columns.js'
 import { GatewayError } from '../lib/application/ports.js'
 
-const column = (name, table = 'genesis.t') => ({
+const column = (name, table = 'app_db.t') => ({
   name,
   type: 'varchar(50)',
   nullable: false,
@@ -32,7 +32,7 @@ const policy = { enabled: true, maxTables: 4 }
 test('every table the statement names is described, in statement order', async () => {
   const gateway = fakeGateway(command => [column(command.table.table + '_a')])
   const outcome = await new DescribeColumns(gateway, policy).run(
-    { sql: 'SELECT * FROM a JOIN b ON a.id = b.id', connectionId: 'c1', database: 'genesis' },
+    { sql: 'SELECT * FROM a JOIN b ON a.id = b.id', connectionId: 'c1', database: 'app_db' },
     signal(),
   )
   assert.deepEqual(gateway.asked.map(command => command.table.table), ['a', 'b'])
@@ -71,12 +71,12 @@ test('a table the catalog cannot answer costs nothing', async () => {
 test('a table the catalog knows nothing about is reported as such', async () => {
   const gateway = fakeGateway(() => [])
   const outcome = await new DescribeColumns(gateway, policy).run(
-    { sql: 'SELECT * FROM media_ad_account', connectionId: 'c1', database: 'genesis' },
+    { sql: 'SELECT * FROM orders', connectionId: 'c1', database: 'app_db' },
     signal(),
   )
   assert.deepEqual(outcome.columns, [])
   assert.equal(outcome.attempted, 1)
-  assert.match(outcome.failures[0], /media_ad_account: no such table/u)
+  assert.match(outcome.failures[0], /orders: no such table/u)
 })
 
 test('a disabled policy and a statement with no table both stay offline', async () => {

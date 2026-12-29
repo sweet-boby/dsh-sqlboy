@@ -15,10 +15,14 @@ import { DescribeColumns } from './application/describe-columns.js'
 import { ExecuteSql } from './application/execute-sql.js'
 import { DescribeSchema } from './application/describe-schema.js'
 import { ListTargets } from './application/list-targets.js'
-import { resolveConfig, MAX_ROWS_CEILING } from './config.js'
+import { resolveConfig, MAX_ROWS_CEILING, type ResolvedDmsConfig } from './config.js'
 import { CompositeSqlGateway } from './infrastructure/composite-sql-gateway.js'
 import { createToolInvoker, inspectDbxTools } from './infrastructure/cordis/tool-invoker.js'
 import { DbxSqlGateway } from './infrastructure/dbx/dbx-sql-gateway.js'
+import { createCdpBrowserBridge } from './infrastructure/dms/cdp-browser-bridge.js'
+import type { DmsBrowserBridge } from './infrastructure/dms/dms-browser-bridge.js'
+import { DmsSqlGateway } from './infrastructure/dms/dms-sql-gateway.js'
+import { createEgoBrowserBridge, resolveEgoBrowserBinary } from './infrastructure/dms/ego-browser-bridge.js'
 import { registerRoutes } from './infrastructure/http/routes.js'
 import type { RouteServer } from './infrastructure/http/routes.js'
 import { createSlsCliRunner } from './infrastructure/sls/sls-cli-runner.js'
@@ -34,6 +38,47 @@ const MAX_DESCRIBED_TABLES = 4
 
 /** Tables one completion request may describe; a join bigger than this completes without columns. */
 const MAX_COMPLETED_TABLES = 8
+
+/** Default Chrome DevTools Protocol endpoint used when DMS CDP URL is omitted. */
+const DEFAULT_DMS_CDP_URL = 'http://127.0.0.1:9222'
+
+/** Choose the browser bridge matching the resolved DMS configuration. */
+function resolveDmsBridge(dms: ResolvedDmsConfig): DmsBrowserBridge | null {
+  if (!dms.enabled) return null
+  if (dms.driver === 'cdp') {
+    return createCdpBrowserBridge({
+      cdpUrl: dms.cdpUrl ?? DEFAULT_DMS_CDP_URL,
+      idleTimeoutMs: dms.idleTimeoutMs,
+      queryTimeoutMs: dms.queryTimeoutMs,
+    })
+  }
+  if (dms.driver === 'ego-browser') {
+    return createEgoBrowserBridge({
+      cliPath: dms.cliPath,
+      idleTimeoutMs: dms.idleTimeoutMs,
+      queryTimeoutMs: dms.queryTimeoutMs,
+    })
+  }
+  if (dms.cdpUrl !== null) {
+    return createCdpBrowserBridge({
+      cdpUrl: dms.cdpUrl,
+      idleTimeoutMs: dms.idleTimeoutMs,
+      queryTimeoutMs: dms.queryTimeoutMs,
+    })
+  }
+  if (resolveEgoBrowserBinary(dms.cliPath) !== null) {
+    return createEgoBrowserBridge({
+      cliPath: dms.cliPath,
+      idleTimeoutMs: dms.idleTimeoutMs,
+      queryTimeoutMs: dms.queryTimeoutMs,
+    })
+  }
+  return createCdpBrowserBridge({
+    cdpUrl: DEFAULT_DMS_CDP_URL,
+    idleTimeoutMs: dms.idleTimeoutMs,
+    queryTimeoutMs: dms.queryTimeoutMs,
+  })
+}
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'dsh-sqlboy'
@@ -79,13 +124,24 @@ export function apply(ctx: SqlBoyContext, config?: unknown): void {
       defaultTimeRange: resolved.sls.defaultTimeRange,
     })
     : null
-  const gateway = new CompositeSqlGateway({ dbx, sls })
+  const dmsBridge = resolveDmsBridge(resolved.dms)
+  const dms = dmsBridge !== null
+    ? new DmsSqlGateway({
+      bridge: dmsBridge,
+      readOnly: resolved.dms.readOnly,
+      prodOnly: resolved.dms.prodOnly,
+      queryTimeoutMs: resolved.dms.queryTimeoutMs,
+    })
+    : null
+  const gateway = new CompositeSqlGateway({ dbx, sls, dms })
   const slsAvailable = slsRunner !== null && slsRunner.binary !== null
+  const dmsAvailable = dmsBridge !== null && dmsBridge.available
   const executeSql = new ExecuteSql(gateway, {
     readOnly: resolved.readOnly,
     maxRows: resolved.maxRows,
     maxRowsCeiling: MAX_ROWS_CEILING,
     maxStatements: resolved.maxStatements,
+    dmsReadOnly: resolved.dms.readOnly,
   })
   const listTargets = new ListTargets(gateway)
   const describeColumns = new DescribeColumns(gateway, {
@@ -114,30 +170,47 @@ export function apply(ctx: SqlBoyContext, config?: unknown): void {
       defaultLogstore: resolved.sls.defaultLogstore,
       defaultTimeRange: resolved.sls.defaultTimeRange,
     },
+    dms: {
+      enabled: resolved.dms.enabled,
+      driver: resolved.dms.driver,
+      readOnly: resolved.dms.readOnly,
+      columnMetadata: resolved.dms.columnMetadata,
+    },
   }
   ctx.effect(
-    () => registerRoutes({
-      server: ctx.webServer,
-      executeSql,
-      listTargets,
-      describeColumns,
-      describeSchema,
-      tableDetails: gateway,
-      health: () => {
-        const dbxHealth = inspectDbxTools(ctx, resolved.serverName)
-        return {
-          ...dbxHealth,
-          ok: dbxHealth.ok || slsAvailable,
-          sls: {
-            enabled: resolved.sls.enabled,
-            available: slsAvailable,
-            cliPath: slsRunner?.binary ?? null,
-          },
-        }
-      },
-      desktopHandoff: gateway,
-      config: runnerConfig,
-    }),
+    () => {
+      const disposeRoutes = registerRoutes({
+        server: ctx.webServer,
+        executeSql,
+        listTargets,
+        describeColumns,
+        describeSchema,
+        tableDetails: gateway,
+        health: () => {
+          const dbxHealth = inspectDbxTools(ctx, resolved.serverName)
+          return {
+            ...dbxHealth,
+            ok: dbxHealth.ok || slsAvailable || dmsAvailable,
+            sls: {
+              enabled: resolved.sls.enabled,
+              available: slsAvailable,
+              cliPath: slsRunner?.binary ?? null,
+            },
+            dms: {
+              enabled: resolved.dms.enabled,
+              available: dmsAvailable,
+              driver: dmsBridge?.driver ?? null,
+            },
+          }
+        },
+        desktopHandoff: gateway,
+        config: runnerConfig,
+      })
+      return () => {
+        disposeRoutes()
+        void dmsBridge?.dispose()
+      }
+    },
     'dsh-sqlboy: HTTP routes',
   )
 }

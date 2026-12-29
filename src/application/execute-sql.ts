@@ -5,6 +5,7 @@
  * @module dsh-sqlboy/application/execute-sql
  */
 
+import { isDmsConnectionId } from '../domain/dms-target.js'
 import type { ExecutionOutcome, ResultSet, SqlFailure, SqlFailureCode } from '../domain/result-set.js'
 import { isSlsConnectionId, parseSlsQuery } from '../domain/sls-query.js'
 import { classifySql, isReadOnlyKind } from '../domain/statement.js'
@@ -21,6 +22,8 @@ export interface ExecuteSqlPolicy {
   readonly maxRowsCeiling: number
   /** Statements allowed in one code block. */
   readonly maxStatements: number
+  /** Refuse non-read DMS statements regardless of `readOnly`; defaults to true. */
+  readonly dmsReadOnly?: boolean | undefined
 }
 
 /** What the card asks for. */
@@ -60,6 +63,11 @@ export class ExecuteSql {
     if (sql.length === 0) return failure('empty-sql')
     if (isSlsConnectionId(command.connectionId)) {
       if (parseSlsQuery(sql).query.length === 0) return failure('empty-sql')
+    } else if (isDmsConnectionId(command.connectionId)) {
+      const info = classifySql(sql)
+      const dmsReadOnly = this.policy.dmsReadOnly ?? true
+      if (dmsReadOnly && (!isReadOnlyKind(info.kind) || info.kind === 'unknown')) return failure('read-only-blocked')
+      if (info.statements > 1) return failure('too-many-statements', String(info.statements))
     } else {
       const info = classifySql(sql)
       if (this.policy.readOnly && !isReadOnlyKind(info.kind)) return failure('read-only-blocked')

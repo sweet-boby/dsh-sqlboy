@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { isDmsConnectionId } from '../domain/dms-target.js'
 import { openTableInDbx, readTableDetails, type TableDetailsResponse } from './api.js'
 import type { GridCopy, TableTarget } from './grid.js'
 import { SqlPreview } from './sql-preview.js'
@@ -50,7 +51,7 @@ export function TableDetails({ copy: d, target }: Props) {
           <button type="button" aria-pressed={view === 'columns'} onClick={() => { setView('columns') }}>{d.tableStructure}</button>
           <button type="button" aria-pressed={view === 'ddl'} onClick={() => { setView('ddl') }}>{d.tableDdl}</button>
         </div>
-        {target.engine !== 'sls' ? <>
+        {target.engine !== 'sls' && !isDmsConnectionId(target.connectionId) ? <>
           <button type="button" className="dsb-action" disabled={handoffStatus === 'busy' || table.length === 0} onClick={() => {
             setHandoffStatus('busy')
             void openTableInDbx({ connectionId: target.connectionId, database: target.database, table })

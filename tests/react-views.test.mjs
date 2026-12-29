@@ -139,3 +139,70 @@ test('card view renders SLS logstore picker, time range selector, and hides open
   assert.match(html, /class="dsb-db-badge" data-tone="sls">cn-beijing<\/span>/)
   assert.doesNotMatch(html, /Open in DBX/)
 })
+
+test('card view renders DMS PROD read-only chip, env badge, no blank default DB, disables Run without DB, and hides open-in-dbx', () => {
+  const targets = [
+    { id: 'mysql-1', name: 'Test DB', type: 'mysql', host: 'db.example.test', port: '3306', database: null },
+    { id: 'dms:1001:adb_mysql', name: 'orders-prod', type: 'adb_mysql', host: 'dms-prod.example.test', port: '3306', database: null, source: 'dms', env: 'product' },
+    { id: 'sls:cn-beijing:proj-a', name: 'proj-a', type: 'sls', host: 'cn-beijing', port: null, database: null },
+  ]
+  const htmlNoDb = renderToStaticMarkup(createElement(CardView, {
+    copy, open: false, modified: false, label: 'sql', isDms: true,
+    connection: 'dms:1001:adb_mysql', database: '',
+    targets, databases: ['orders', 'billing'],
+    chip: copy.dmsProdReadOnly, editorHost: noop, modeButton: noop, resultHost: noop,
+    onOpenInDbx: noop,
+  }))
+  const runButton = htmlNoDb.match(/<button[^>]*class="dsb-run"[^>]*>/)?.[0]
+  assert.ok(runButton)
+  assert.ok(runButton.includes('disabled'))
+  assert.match(htmlNoDb, /class="dsb-db-env-badge">PROD<\/span>/)
+  assert.match(htmlNoDb, /class="dsb-db-badge" data-tone="dms">ADB<\/span>/)
+  assert.match(htmlNoDb, /data-tone="warn"[^>]*data-env="prod"[^>]*>DMS PROD · read-only<\/span>/)
+  assert.doesNotMatch(htmlNoDb, /Connection default/)
+  assert.doesNotMatch(htmlNoDb, /Open in DBX/)
+
+  const htmlWithDb = renderToStaticMarkup(createElement(CardView, {
+    copy, open: false, modified: false, label: 'sql', isDms: true,
+    connection: 'dms:1001:adb_mysql', database: 'orders',
+    targets, databases: ['orders', 'billing'],
+    chip: copy.dmsProdReadOnly, editorHost: noop, modeButton: noop, resultHost: noop,
+    onOpenInDbx: noop,
+  }))
+  const enabledRun = htmlWithDb.match(/<button[^>]*class="dsb-run"[^>]*>/)?.[0]
+  assert.ok(enabledRun)
+  assert.equal(enabledRun.includes('disabled'), false)
+  assert.match(htmlWithDb, /aria-label="Database: orders"/)
+  assert.match(htmlWithDb, /role="tab"[^>]*>.*Databases.*1/)
+  assert.match(htmlWithDb, /role="tab"[^>]*>.*Aliyun DMS.*1/)
+  assert.match(htmlWithDb, /role="tab"[^>]*>.*Aliyun SLS.*1/)
+})
+
+test('card view keeps DBX runnable when dmsAuthRequired is true and surfaces DMS tab with refresh notice', () => {
+  const html = renderToStaticMarkup(createElement(CardView, {
+    copy, open: false, modified: false, label: 'sql',
+    connection: 'mysql-1', database: 'analytics', dmsAuthRequired: true,
+    targets: [{ id: 'mysql-1', name: 'Test DB', type: 'mysql', host: 'db.example.test', port: '3306', database: null }],
+    databases: ['analytics'],
+    chip: 'SELECT · read-only', editorHost: noop, modeButton: noop, resultHost: noop,
+    onRefreshConnections: noop,
+  }))
+  const runButton = html.match(/<button[^>]*class="dsb-run"[^>]*>/)?.[0]
+  assert.ok(runButton)
+  assert.equal(runButton.includes('disabled'), false)
+  assert.match(html, /role="tab"[^>]*>.*Databases.*1/)
+  assert.match(html, /role="tab"[^>]*>.*Aliyun DMS.*data-warn="true">!</)
+  assert.match(html, /class="dsb-picker-notice"[^>]*>.*DMS login expired/)
+  assert.match(html, /class="dsb-action dsb-picker-notice-btn"[^>]*>Refresh connections<\/button>/)
+
+  const emptyTargetsHtml = renderToStaticMarkup(createElement(CardView, {
+    copy, open: false, modified: false, label: 'sql',
+    connection: '', database: '', dmsAuthRequired: true,
+    targets: [], databases: [],
+    chip: 'SELECT · read-only', editorHost: noop, modeButton: noop, resultHost: noop,
+    onRefreshConnections: noop,
+  }))
+  const trigger = emptyTargetsHtml.match(/<button[^>]*class="dsb-select dsb-db-trigger"[^>]*>/)?.[0]
+  assert.ok(trigger)
+  assert.equal(trigger.includes('disabled'), false)
+})
