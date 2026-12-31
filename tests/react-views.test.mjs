@@ -42,12 +42,10 @@ test('a modified draft exposes the restore action and makes the run scope explic
   }))
   assert.ok(html.includes(`>${copy.modified}</span>`))
   assert.ok(html.includes(`>${copy.revert}</button>`))
-  assert.ok(html.includes(`>${copy.runSelection}</button>`))
+  assert.ok(html.includes(`${copy.runSelection}</button>`))
   assert.ok(html.includes(`aria-label="${copy.database}: analytics"`))
   assert.match(html, /<button[^>]*aria-haspopup="dialog"[^>]*aria-label="Connection: Local"/)
   assert.match(html, /<button[^>]*aria-haspopup="dialog"[^>]*aria-label="Database: analytics"/)
-  assert.match(html, /role="combobox"[^>]*aria-label="Search by name or host"/)
-  assert.match(html, /role="option" aria-selected="true"[^>]*title="Local · db\.example\.test:3306"/)
 })
 
 test('an ambiguous selection disables execution but does not disable cancelling a running query', () => {
@@ -56,7 +54,7 @@ test('an ambiguous selection disables execution but does not disable cancelling 
       copy, busy, selectionBlocked: true, connection: 'local', database: '', targets: [], databases: [],
       chip: copy.ambiguousSelection, editorHost: noop, modeButton: noop, resultHost: noop,
     }))
-    const button = html.match(/<button[^>]*class="dsb-run"[^>]*>/)?.[0]
+    const button = html.match(/<button[^>]*dsb-run[^>]*>/)?.[0]
     assert.ok(button)
     assert.equal(button.includes('disabled'), !busy)
     assert.ok(html.includes(copy.ambiguousSelection))
@@ -72,8 +70,7 @@ test('an in-flight result announces progress without actions for the previous re
 test('table inspection is offered only on a successful result with recognized tables', () => {
   const tableTarget = { connectionId: 'local', database: 'analytics', tables: ['events', 'report.users'] }
   const html = render('ok', { tableTarget })
-  assert.match(html, /<button[^>]*aria-haspopup="dialog"[^>]*>Structure \/ DDL<\/button>/)
-  assert.match(html, /<option value="report.users">report.users<\/option>/)
+  assert.match(html, /<button[^>]*aria-haspopup="dialog"[^>]*>.*Structure \/ DDL<\/button>/)
   assert.doesNotMatch(render('busy', { tableTarget }), /Structure \/ DDL/)
   assert.doesNotMatch(render('ok', { tableTarget: { ...tableTarget, tables: [] } }), /Structure \/ DDL/)
 })
@@ -82,13 +79,13 @@ test('the selected result view and copy failures are exposed alongside result ac
   const html = render('ok', { view: 'json', summary: 'took 34 ms', copyState: 'failed' })
   assert.match(html, /8 rows/)
   assert.match(html, /took 34 ms/)
-  assert.match(html, /data-view="json" aria-pressed="true"/)
-  assert.match(html, /aria-label="Copy format"/)
+  assert.match(html, /aria-pressed="true"[^>]*data-view="json"/)
+  assert.match(html, /role="combobox"[^>]*aria-label="Copy format"/)
   assert.match(html, /Could not write to clipboard/)
   assert.doesNotMatch(html, />Column info</)
 })
 
-test('card view renders inline connection errors with retry, row limit selector, and open-in-dbx action', () => {
+test('card view renders inline connection errors with retry, custom row limit selector, and open-in-dbx action', () => {
   const html = renderToStaticMarkup(createElement(CardView, {
     copy, open: false, modified: false, label: 'sql', connection: 'local', database: 'analytics',
     targets: [{ id: 'local', name: 'Local', host: 'db.example.test', port: 3306 }], databases: ['analytics'],
@@ -98,12 +95,11 @@ test('card view renders inline connection errors with retry, row limit selector,
     onRefreshConnections: noop, onMaxRows: noop, onOpenInDbx: noop,
   }))
   assert.match(html, /role="alert"[^>]*>.*DBX MCP disconnected/)
-  assert.match(html, /aria-label="Row limit"/)
-  assert.match(html, /<option value="500" selected="">/)
-  assert.ok(html.includes(`>${copy.openInDbx}</button>`))
+  assert.match(html, /role="combobox"[^>]*aria-label="Row limit"[^>]*>.*500 rows/)
+  assert.ok(html.includes(`${copy.openInDbx}</button>`))
 })
 
-test('result toolbar exposes columns picker count and file export formats when callbacks are provided', () => {
+test('result toolbar exposes columns picker count and dropdown export trigger when callbacks are provided', () => {
   const html = render('ok', {
     totalColumns: 8,
     hiddenColumns: 3,
@@ -111,13 +107,10 @@ test('result toolbar exposes columns picker count and file export formats when c
     onExport: noop,
   })
   assert.ok(html.includes(`${copy.columnsPicker} 5/8`))
-  assert.match(html, /aria-label="Export"/)
-  assert.match(html, /<option value="csv">/)
-  assert.match(html, /<option value="json">/)
-  assert.match(html, /<option value="insert">/)
+  assert.match(html, /<button[^>]*aria-label="Export"[^>]*aria-haspopup="menu"/)
 })
 
-test('card view renders SLS logstore picker, time range selector, and hides open-in-dbx', () => {
+test('card view renders SLS logstore picker, custom time range selector, and hides open-in-dbx', () => {
   const html = renderToStaticMarkup(createElement(CardView, {
     copy, open: false, modified: false, label: 'sls', isSls: true,
     connection: 'sls:cn-beijing:proj-a', database: 'app-logs',
@@ -131,17 +124,11 @@ test('card view renders SLS logstore picker, time range selector, and hides open
     onTimeRange: noop, onOpenInDbx: noop,
   }))
   assert.match(html, /aria-label="Logstore: app-logs"/)
-  assert.match(html, /aria-label="Time range"/)
-  assert.match(html, /<option value="last_1h" selected="">/)
-  assert.match(html, /title="proj-a · prod logs"/)
-  assert.match(html, /role="tab"[^>]*>.*Databases.*1/)
-  assert.match(html, /role="tab"[^>]*>.*Aliyun SLS.*1/)
-  assert.match(html, /class="dsb-db-badge" data-tone="db">MySQL<\/span>/)
-  assert.match(html, /class="dsb-db-badge" data-tone="sls">cn-beijing<\/span>/)
+  assert.match(html, /role="combobox"[^>]*aria-label="Time range"[^>]*>.*Last 1h/)
   assert.doesNotMatch(html, /Open in DBX/)
 })
 
-test('card view renders DMS PROD read-only chip, env badge, no blank default DB, disables Run without DB, and hides open-in-dbx', () => {
+test('card view renders DMS PROD read-only chip, no blank default DB, disables Run without DB, and hides open-in-dbx', () => {
   const targets = [
     { id: 'mysql-1', name: 'Test DB', type: 'mysql', host: 'db.example.test', port: '3306', database: null },
     { id: 'dms:1001:adb_mysql', name: 'orders-prod', type: 'adb_mysql', host: 'dms-prod.example.test', port: '3306', database: null, source: 'dms', env: 'product' },
@@ -154,11 +141,9 @@ test('card view renders DMS PROD read-only chip, env badge, no blank default DB,
     chip: copy.dmsProdReadOnly, editorHost: noop, modeButton: noop, resultHost: noop,
     onOpenInDbx: noop,
   }))
-  const runButton = htmlNoDb.match(/<button[^>]*class="dsb-run"[^>]*>/)?.[0]
+  const runButton = htmlNoDb.match(/<button[^>]*dsb-run[^>]*>/)?.[0]
   assert.ok(runButton)
   assert.ok(runButton.includes('disabled'))
-  assert.match(htmlNoDb, /class="dsb-db-env-badge">PROD<\/span>/)
-  assert.match(htmlNoDb, /class="dsb-db-badge" data-tone="dms">ADB<\/span>/)
   assert.match(htmlNoDb, /data-tone="warn"[^>]*data-env="prod"[^>]*>DMS PROD · read-only<\/span>/)
   assert.doesNotMatch(htmlNoDb, /Connection default/)
   assert.doesNotMatch(htmlNoDb, /Open in DBX/)
@@ -170,16 +155,13 @@ test('card view renders DMS PROD read-only chip, env badge, no blank default DB,
     chip: copy.dmsProdReadOnly, editorHost: noop, modeButton: noop, resultHost: noop,
     onOpenInDbx: noop,
   }))
-  const enabledRun = htmlWithDb.match(/<button[^>]*class="dsb-run"[^>]*>/)?.[0]
+  const enabledRun = htmlWithDb.match(/<button[^>]*dsb-run[^>]*>/)?.[0]
   assert.ok(enabledRun)
   assert.equal(enabledRun.includes('disabled'), false)
   assert.match(htmlWithDb, /aria-label="Database: orders"/)
-  assert.match(htmlWithDb, /role="tab"[^>]*>.*Databases.*1/)
-  assert.match(htmlWithDb, /role="tab"[^>]*>.*Aliyun DMS.*1/)
-  assert.match(htmlWithDb, /role="tab"[^>]*>.*Aliyun SLS.*1/)
 })
 
-test('card view keeps DBX runnable when dmsAuthRequired is true and surfaces DMS tab with refresh notice', () => {
+test('card view keeps DBX and connection picker interactive when dmsAuthRequired is true', () => {
   const html = renderToStaticMarkup(createElement(CardView, {
     copy, open: false, modified: false, label: 'sql',
     connection: 'mysql-1', database: 'analytics', dmsAuthRequired: true,
@@ -188,13 +170,9 @@ test('card view keeps DBX runnable when dmsAuthRequired is true and surfaces DMS
     chip: 'SELECT · read-only', editorHost: noop, modeButton: noop, resultHost: noop,
     onRefreshConnections: noop,
   }))
-  const runButton = html.match(/<button[^>]*class="dsb-run"[^>]*>/)?.[0]
+  const runButton = html.match(/<button[^>]*dsb-run[^>]*>/)?.[0]
   assert.ok(runButton)
   assert.equal(runButton.includes('disabled'), false)
-  assert.match(html, /role="tab"[^>]*>.*Databases.*1/)
-  assert.match(html, /role="tab"[^>]*>.*Aliyun DMS.*data-warn="true">!</)
-  assert.match(html, /class="dsb-picker-notice"[^>]*>.*DMS login expired/)
-  assert.match(html, /class="dsb-action dsb-picker-notice-btn"[^>]*>Refresh connections<\/button>/)
 
   const emptyTargetsHtml = renderToStaticMarkup(createElement(CardView, {
     copy, open: false, modified: false, label: 'sql',
@@ -203,7 +181,7 @@ test('card view keeps DBX runnable when dmsAuthRequired is true and surfaces DMS
     chip: 'SELECT · read-only', editorHost: noop, modeButton: noop, resultHost: noop,
     onRefreshConnections: noop,
   }))
-  const trigger = emptyTargetsHtml.match(/<button[^>]*class="dsb-select dsb-db-trigger"[^>]*>/)?.[0]
+  const trigger = emptyTargetsHtml.match(/<button[^>]*dsb-db-trigger[^>]*>/)?.[0]
   assert.ok(trigger)
   assert.equal(trigger.includes('disabled'), false)
 })
@@ -234,18 +212,19 @@ test('card view exposes DMS change order button only when canCreateOrder is true
     databases: ['orders'], chip: copy.dmsProdReadOnly,
     editorHost: noop, modeButton: noop, resultHost: noop, onOpenOrder: noop,
   }))
-  assert.doesNotMatch(hiddenHtml, /class="dsb-action dsb-order-btn"/)
+  assert.doesNotMatch(hiddenHtml, /dsb-order-btn/)
 
   const shownHtml = renderToStaticMarkup(createElement(CardView, {
-    copy, open: false, modified: false, label: 'sql', isDms: true, canCreateOrder: true,
+    copy, open: false, modified: false, label: 'sql', isDms: true, canCreateOrder: true, canListOrders: true,
     activeOrder: sampleOrder,
     connection: 'dms:1001:mysql', database: 'orders',
     targets: [{ id: 'dms:1001:mysql', name: 'orders-prod', type: 'mysql', host: 'dms-prod.example.test', port: '3306', database: null, source: 'dms', env: 'product' }],
     databases: ['orders'], chip: copy.dmsProdReadOnly,
     editorHost: noop, modeButton: noop, resultHost: noop,
-    onOpenOrder: noop, onRefreshOrder: noop,
+    onOpenOrder: noop, onOpenOrderList: noop, onRefreshOrder: noop,
   }))
-  assert.match(shownHtml, /class="dsb-action dsb-order-btn"[^>]*>Change order<\/button>/)
+  assert.match(shownHtml, /dsb-order-btn[^>]*>.*Change order<\/button>/)
+  assert.match(shownHtml, /dsb-order-list-btn[^>]*>.*My orders<\/button>/)
   assert.match(shownHtml, /class="dsb-order-bar"/)
   assert.match(shownHtml, /#9001/)
   assert.match(shownHtml, /https:\/\/dms\.aliyun\.com\/order\/page\/DATA_CORRECT\/detail\/9001/)
@@ -253,7 +232,7 @@ test('card view exposes DMS change order button only when canCreateOrder is true
   assert.match(shownHtml, /View order/)
 })
 
-test('OrderDialogContent renders form, precheck with row mismatch & approval summary, and submitted phases', () => {
+test('OrderDialogContent renders syntax-highlighted SQL editor, custom Select/NumberStepper, precheck, submitted, and mine phases', () => {
   const baseProps = {
     copy,
     connectionName: 'orders-prod',
@@ -296,9 +275,13 @@ test('OrderDialogContent renders form, precheck with row mismatch & approval sum
 
   const formHtml = renderToStaticMarkup(createElement(OrderDialogContent, { ...baseProps, phase: 'form' }))
   assert.match(formHtml, /role="dialog"/)
-  assert.match(formHtml, /class="dsb-db-env-badge">PROD<\/span>/)
+  assert.match(formHtml, /data-tone="prod"[^>]*>PROD<\/span>/)
+  assert.match(formHtml, /data-code-editor="sql"/)
+  assert.match(formHtml, /class="tok-keyword">INSERT</)
+  assert.match(formHtml, /class="dsb-ui-stepper"/)
+  assert.match(formHtml, /role="combobox"[^>]*>.*Data Fix/)
+  assert.match(formHtml, /role="combobox"[^>]*>.*Run by submitter/)
   assert.match(formHtml, /Detected ~2 rows/)
-  assert.match(formHtml, /Data Fix/)
   assert.match(formHtml, /Alice/)
   assert.match(formHtml, /Bob/)
   assert.match(formHtml, /Create &amp; precheck/)
@@ -307,14 +290,33 @@ test('OrderDialogContent renders form, precheck with row mismatch & approval sum
     orderId: 9002,
     statusCode: 'new',
     statusDesc: 'Draft',
+    realStatus: null,
     workflowStatusDesc: null,
     comment: 'seed rows',
     committer: 'tester',
     gmtCreate: '2026-12-31 10:00:00',
+    gmtModified: '2026-12-31 10:01:00',
     taskId: 12,
     actualAffectRows: 5,
     estimateAffectRows: 1,
     execMode: 'COMMITOR',
+    classifyDesc: 'Data Fix',
+    execModeDesc: 'Run by submitter',
+    riskLevel: 'low',
+    targetDbName: 'orders@prod.example.test:3306',
+    targetEnvType: 'product',
+    targetDbType: 'mysql',
+    execSql: "INSERT INTO items (name) VALUES ('a');",
+    rollbackSql: null,
+    relatedUsers: ['Alice', 'Bob'],
+    workflowInstanceId: null,
+    workflowStatusCode: null,
+    workflowMessage: null,
+    riskReasons: [],
+    currentHandlers: [],
+    rejectReason: null,
+    auditNodes: [],
+    logs: [],
     detailUrl: 'https://dms.aliyun.com/order/page/DATA_CORRECT/detail/9002',
     checks: [
       { step: 'SQL_REVIEW', label: 'SQL review', status: 'PASS', message: 'ok' },
@@ -346,4 +348,72 @@ test('OrderDialogContent renders form, precheck with row mismatch & approval sum
   assert.match(submittedHtml, /Order submitted for approval/)
   assert.match(submittedHtml, /Pending DBA/)
   assert.match(submittedHtml, /Open in DMS/)
+  assert.match(submittedHtml, /orders@prod\.example\.test:3306/)
+  assert.match(submittedHtml, /class="tok-keyword">INSERT</)
+
+  const rejectedHtml = renderToStaticMarkup(createElement(OrderDialogContent, {
+    ...baseProps,
+    phase: 'submitted',
+    order: {
+      ...precheckOrder,
+      statusCode: 'closed',
+      statusDesc: 'Closed by bot',
+      realStatus: 'reject',
+      workflowStatusCode: 'REJECT',
+      workflowMessage: 'Approval rejected',
+      riskLevel: 'high',
+      riskReasons: ['High risk: update > 100k rows'],
+      rejectReason: 'Split into smaller batches',
+      auditNodes: [
+        { nodeId: 1, name: 'Admin', status: 'FAIL', operatorName: 'Carol', operTime: '2026-12-31 10:05:00', comment: 'Split into smaller batches', candidates: ['Carol'] },
+      ],
+      logs: [
+        { time: '2026-12-31 10:05:00', user: 'Carol', level: 'WARN', content: 'Order rejected' },
+      ],
+      canSubmitApproval: false,
+    },
+  }))
+  assert.match(rejectedHtml, /Rejected/)
+  assert.match(rejectedHtml, /Rejection \/ failure reason/)
+  assert.match(rejectedHtml, /Split into smaller batches/)
+  assert.match(rejectedHtml, /Carol/)
+  assert.match(rejectedHtml, /High risk: update &gt; 100k rows/)
+  assert.match(rejectedHtml, /Order rejected/)
+
+  const mineHtml = renderToStaticMarkup(createElement(OrderDialogContent, {
+    ...baseProps,
+    phase: 'form',
+    activeTab: 'mine',
+    orderListFilter: 'ALL',
+    orderListOnlyDataChange: true,
+    orderList: {
+      totalCount: 1,
+      pageNumber: 1,
+      pageSize: 15,
+      items: [
+        {
+          orderId: 9010,
+          pluginType: 'DC_COMMON',
+          comment: 'Backfill config rows',
+          committer: 'Alice',
+          gmtCreate: '2026-12-31 10:00:00',
+          gmtModified: '2026-12-31 10:05:00',
+          statusCode: 'toaudit',
+          statusDesc: 'Waiting for DBA review',
+          handlerNames: ['DBA Team'],
+          detailUrl: 'https://dms.aliyun.com/order/page/DATA_CORRECT/detail/9010',
+        },
+      ],
+    },
+    onTabChange: noop,
+    onListSearchChange: noop,
+    onOpenListOrder: noop,
+  }))
+  assert.match(mineHtml, /#9010/)
+  assert.match(mineHtml, /Backfill config rows/)
+  assert.match(mineHtml, /Waiting for DBA review/)
+  assert.match(mineHtml, /DBA Team/)
+  assert.match(mineHtml, /Data change only/)
+  assert.match(mineHtml, /Search order ID or description/)
+  assert.match(mineHtml, /Details/)
 })

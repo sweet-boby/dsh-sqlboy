@@ -20,7 +20,7 @@ import {
 import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import {
-  bracketMatching, HighlightStyle, indentOnInput, syntaxHighlighting, syntaxTree,
+  bracketMatching, indentOnInput, syntaxHighlighting, syntaxTree,
 } from '@codemirror/language'
 import { keywordCompletionSource, MySQL } from '@codemirror/lang-sql'
 import { EditorState, Prec } from '@codemirror/state'
@@ -28,7 +28,6 @@ import type { Extension } from '@codemirror/state'
 import {
   drawSelection, EditorView, gutter, GutterMarker, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers,
 } from '@codemirror/view'
-import { tags } from '@lezer/highlight'
 import type { ColumnMeta } from '../domain/column-meta.js'
 import { isSlsConnectionId, looksLikeSlsQuery } from '../domain/sls-query.js'
 import {
@@ -38,6 +37,7 @@ import { statementRanges } from '../domain/statement-ranges.js'
 import { statementButton } from './statement-buttons.js'
 import type { CatalogTarget, SchemaCatalog } from './catalog.js'
 import type { CopyKey } from './i18n.js'
+import { SQL_BASE_THEME_SPEC, SQL_HIGHLIGHT } from './ui/sql-highlight.js'
 
 /** Copy table the widget reads its labels from. */
 type Dictionary = Record<CopyKey, string>
@@ -81,25 +81,9 @@ const SLS_COMPLETIONS: readonly Completion[] = [
 /** Words after which only a table name makes sense. */
 const TABLE_POSITION = /\b(?:from|join|update|into|table|describe|desc|truncate)\s+[\w$`]*$/iu
 
-/** Token colors: the Host's shiki variables, so editor and reply agree. */
-const HIGHLIGHT = HighlightStyle.define([
-  { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: 'var(--shiki-token-keyword, #d6336c)' },
-  { tag: [tags.string, tags.special(tags.string)], color: 'var(--shiki-token-string, #2f9e44)' },
-  { tag: [tags.number, tags.bool, tags.null], color: 'var(--shiki-token-constant, #1c7ed6)' },
-  { tag: [tags.comment, tags.lineComment, tags.blockComment], color: 'var(--shiki-token-comment, #868e96)', fontStyle: 'italic' },
-  { tag: [tags.typeName, tags.standard(tags.name)], color: 'var(--shiki-token-function, #6741d9)' },
-  { tag: [tags.operator, tags.punctuation, tags.paren, tags.bracket], color: 'var(--shiki-token-punctuation, #495057)' },
-  { tag: [tags.special(tags.name), tags.labelName], color: 'var(--shiki-token-parameter, #e8590c)' },
-])
-
 /** Editor chrome on Host tokens; colors fall back to neutral literals outside DSH. */
 const THEME = EditorView.theme({
-  '&': {
-    backgroundColor: 'transparent',
-    color: 'var(--shiki-foreground, var(--dsw-alias-label-primary, #1b1b1f))',
-    font: 'var(--dsw-font-markdown-code-block, 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace)',
-  },
-  '&.cm-focused': { outline: 'none' },
+  ...SQL_BASE_THEME_SPEC,
   '.cm-scroller': {
     fontFamily: 'inherit',
     lineHeight: 'inherit',
@@ -116,13 +100,6 @@ const THEME = EditorView.theme({
     paddingLeft: '8px',
   },
   '.cm-lineNumbers .cm-gutterElement': { padding: '0 6px 0 4px', minWidth: '20px' },
-  '.cm-activeLine': { backgroundColor: 'rgba(128,132,142,.07)' },
-  '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--dsw-alias-label-secondary, #4a4d57)' },
-  '.cm-cursor': { borderLeftColor: 'var(--dsw-alias-brand-primary, #4d6bfe)', borderLeftWidth: '2px' },
-  '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': {
-    backgroundColor: 'rgba(77,107,254,.18) !important',
-  },
-  '.cm-matchingBracket': { backgroundColor: 'rgba(77,107,254,.16)', outline: 'none' },
   '.cm-tooltip': {
     border: '1px solid var(--dsw-alias-border-l2, rgba(128,132,142,.28))',
     borderRadius: '8px',
@@ -316,7 +293,7 @@ export class SqlEditor {
         maxRenderedOptions: 80,
         override: [(context: CompletionContext) => this.complete(context)],
       }),
-      syntaxHighlighting(HIGHLIGHT),
+      syntaxHighlighting(SQL_HIGHLIGHT),
       THEME,
       EditorState.tabSize.of(2),
       Prec.highest(keymap.of([

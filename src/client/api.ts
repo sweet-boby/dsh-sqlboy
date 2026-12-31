@@ -10,10 +10,11 @@
  * @module dsh-sqlboy/client/api
  */
 
+import type { DmsOrderStatusFilter } from '../domain/dms-order.js'
 import {
   COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH,
   DMS_ORDER_CLOSE_PATH, DMS_ORDER_CONFIRM_INFO_PATH, DMS_ORDER_CREATE_PATH,
-  DMS_ORDER_DETAIL_PATH, DMS_ORDER_META_PATH, DMS_ORDER_MODIFY_ROWS_PATH,
+  DMS_ORDER_DETAIL_PATH, DMS_ORDER_LIST_PATH, DMS_ORDER_META_PATH, DMS_ORDER_MODIFY_ROWS_PATH,
   DMS_ORDER_MODIFY_SQL_PATH, DMS_ORDER_SUBMIT_PATH, DMS_ORDER_USERS_PATH,
   EXECUTE_PATH, HEALTH_PATH, OPEN_IN_DBX_PATH, OPEN_TABLE_IN_DBX_PATH,
   SCHEMA_PATH, TABLE_DETAILS_PATH, TOKEN_HEADER,
@@ -22,7 +23,7 @@ import type {
   ActionPayload, ColumnsPayload, ColumnsRequestBody, ConnectionsPayload, DatabasesPayload,
   DmsOrderActionPayload, DmsOrderCloseRequest, DmsOrderConfirmInfoPayload,
   DmsOrderCreatePayload, DmsOrderCreateRequest, DmsOrderDetailPayload,
-  DmsOrderMetaPayload, DmsOrderModifyRowsRequest, DmsOrderModifySqlRequest,
+  DmsOrderListPayload, DmsOrderMetaPayload, DmsOrderModifyRowsRequest, DmsOrderModifySqlRequest,
   DmsOrderUsersPayload, ExecutePayload, ExecuteRequestBody, HealthPayload,
   OpenInDbxRequest, OpenTableInDbxRequest, RunnerConfig, SchemaPayload,
   SchemaRequestBody, TableDetailsPayload, TableDetailsRequest,
@@ -427,4 +428,36 @@ export async function closeDmsOrder(body: DmsOrderCloseRequest, signal?: AbortSi
     ...(signal === undefined ? {} : { signal }),
   })
   return await parseJsonPayload<DmsOrderActionPayload>(response)
+}
+
+/**
+ * List orders submitted by the current DMS user (`AS_COMMITTER`).
+ * @param params - optional pagination, status, type, and keyword filters.
+ * @param signal - optional cancellation signal.
+ * @returns paginated order list payload.
+ */
+export async function fetchDmsOrderList(
+  params: {
+    readonly pageNumber?: number
+    readonly pageSize?: number
+    readonly orderStatus?: DmsOrderStatusFilter
+    readonly onlyDataChange?: boolean
+    readonly searchContent?: string
+  } = {},
+  signal?: AbortSignal,
+): Promise<DmsOrderListPayload> {
+  const search = new URLSearchParams()
+  if (params.pageNumber !== undefined) search.set('pageNumber', String(params.pageNumber))
+  if (params.pageSize !== undefined) search.set('pageSize', String(params.pageSize))
+  if (params.orderStatus !== undefined) search.set('orderStatus', params.orderStatus)
+  if (params.onlyDataChange !== undefined) search.set('onlyDataChange', String(params.onlyDataChange))
+  if (params.searchContent !== undefined && params.searchContent.trim().length > 0) {
+    search.set('searchContent', params.searchContent.trim())
+  }
+  const query = search.toString()
+  const url = query.length > 0 ? DMS_ORDER_LIST_PATH + '?' + query : DMS_ORDER_LIST_PATH
+  const response = await authorizedFetch(url, {
+    ...(signal === undefined ? {} : { signal }),
+  })
+  return await parseJsonPayload<DmsOrderListPayload>(response)
 }

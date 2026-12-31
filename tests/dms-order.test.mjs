@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import {
   DMS_ORDER_MAX_TEXT_SQL_BYTES,
   dmsOrderDetailUrl,
+  dmsOrderUrlForPlugin,
   estimateInsertAffectRows,
   extractOrderCommentHint,
   isDmsChangeSql,
@@ -11,6 +12,7 @@ import {
   parseDmsCreateOrderResponse,
   parseDmsExecModeList,
   parseDmsOrderDetail,
+  parseDmsOrderList,
   parseDmsSubmitConfirmInfo,
   parseDmsUserSearch,
   validateCreateOrderInput,
@@ -268,4 +270,171 @@ test('parseDmsSubmitConfirmInfo and parseDmsActionAck handle success and error r
     err => err instanceof DmsQueryError && err.code === 'gateway-error' && err.message === 'state mismatch',
   )
   assert.throws(() => parseDmsActionAck('{invalid'), DmsQueryError)
+})
+
+test('parseDmsOrderDetail maps live checkStep codes and parseDmsOrderList handles pagination and plugin URLs', () => {
+  const detail = JSON.stringify({
+    success: true,
+    root: { id: 8811, statusCode: 'closed', statusDesc: 'Closed', comment: 'backfill' },
+  })
+  const liveChecks = JSON.stringify({
+    success: true,
+    root: [
+      { checkStep: 'SQL_PARSE', checkStatus: 'SUCCESS' },
+      { checkStep: 'SQL_TYPE_CHECK', checkStatus: 'SUCCESS' },
+    ],
+  })
+  const parsed = parseDmsOrderDetail(detail, liveChecks)
+  assert.deepEqual(parsed.checks, [
+    { step: 'SQL_PARSE', label: 'SQL 拆分', status: 'PASS', message: '' },
+    { step: 'SQL_TYPE_CHECK', label: '类型检查', status: 'PASS', message: '' },
+  ])
+  assert.equal(parsed.precheckFinished, true)
+  assert.equal(parsed.precheckPassed, true)
+
+  assert.equal(dmsOrderUrlForPlugin(10, 'PERM_APPLY'), 'https://dms.aliyun.com/order/page/APPLY_AUTH/detail/10')
+  assert.equal(dmsOrderUrlForPlugin(11, 'DATA_EXPORT'), 'https://dms.aliyun.com/order/page/DATA_EXPORT/detail/11')
+  assert.equal(dmsOrderUrlForPlugin(12, 'DC_COMMON'), 'https://dms.aliyun.com/order/page/DATA_CORRECT/detail/12')
+
+  const listPage = parseDmsOrderList(JSON.stringify({
+    success: true,
+    root: {
+      countVO: { totalCount: 28 },
+      result: [
+        {
+          id: 901,
+          pluginType: 'DC_COMMON',
+          comment: 'Add rows',
+          committer: 'Alice',
+          gmtCreate: '2026-12-31 10:00:00',
+          gmtModified: '2026-12-31 10:05:00',
+          statusCode: 'toaudit',
+          statusDesc: 'Approving',
+          handlerUserNickList: ['Bob', ''],
+        },
+        {
+          id: 902,
+          pluginType: 'PERM_APPLY',
+          comment: 'DB permission',
+          statusCode: 'closed',
+          statusDesc: 'Closed',
+        },
+      ],
+    },
+  }), 1, 15)
+  assert.equal(listPage.totalCount, 28)
+  assert.equal(listPage.pageNumber, 1)
+  assert.equal(listPage.pageSize, 15)
+  assert.equal(listPage.items.length, 2)
+  assert.deepEqual(listPage.items[0].handlerNames, ['Bob'])
+  assert.equal(listPage.items[0].detailUrl, 'https://dms.aliyun.com/order/page/DATA_CORRECT/detail/901')
+  assert.equal(listPage.items[1].detailUrl, 'https://dms.aliyun.com/order/page/APPLY_AUTH/detail/902')
+  assert.throws(() => parseDmsOrderList(JSON.stringify({ success: false, message: 'denied' }), 1, 15), DmsQueryError)
+})
+
+test('parseDmsOrderDetail extracts realStatus, SQL, metadata, HTML-stripped risk reasons, audit rejection reason, and logs', () => {
+  const detail = JSON.stringify({
+    success: true,
+    root: {
+      id: 7001,
+      statusCode: 'closed',
+      statusDesc: 'Closed by daily bot',
+      workflowStatusDesc: 'Closed',
+      workflowInstanceId: 9001,
+      comment: 'Backfill config rows',
+      committer: 'Alice',
+      gmtCreate: '2026-12-18 14:00:00',
+      gmtModified: '2026-12-19 05:00:00',
+      relatedUserNickList: ['Alice', 'Bob'],
+      pluginParam: {
+        classifyDesc: 'Config Fix',
+        execModeDesc: 'Last auditor runs',
+        estimateAffectRows: 200,
+      },
+      pluginExtraData: {
+        realStatus: 'reject',
+        databaseList: [{
+          searchName: 'app_db@prod.example.test:3306 [Orders]',
+          envType: 'product',
+          dbType: 'mysql',
+        }],
+        dcConfigDO: {
+          currentTaskId: 3344,
+          riskInfo: { riskLevel: 'high' },
+        },
+        dcTaskDO: { actualAffectRows: 250000 },
+        detailDO: {
+          exeSQL: 'UPDATE orders SET status = 2 WHERE id < 500000;',
+          rbSQL: 'UPDATE orders SET status = 1 WHERE id < 500000;',
+        },
+        taskCheckDOList: [
+          { checkStep: 'SQL_REVIEW', checkStatus: 'SUCCESS', checkResult: '{"message":"OK"}' },
+        ],
+      },
+    },
+  })
+  const workflowRaw = JSON.stringify({
+    success: true,
+    root: {
+      workflowInsCode: 'REJECT',
+      runtimeMessage: 'Approval rejected',
+      reasons: ['<span style="color: red;">High risk: update &gt; 100k rows<br></span>', '<b>Review required</b>'],
+      currentHandlers: [{ nickName: 'Carol' }],
+    },
+  })
+  const auditRaw = JSON.stringify({
+    success: true,
+    root: {
+      auditNodeVOList: [
+        {
+          nodeId: 1,
+          wfNodeName: 'Team Lead',
+          nodeStatus: 'SUCCESS',
+          operUserName: 'Bob',
+          operTime: '2026-12-18 14:02:00',
+          operComment: 'Approved',
+          auditUserList: [{ auditUserName: 'Bob' }],
+        },
+        {
+          nodeId: 2,
+          wfNodeName: 'Admin',
+          nodeStatus: 'FAIL',
+          operUserName: 'Carol',
+          operTime: '2026-12-18 14:05:00',
+          operComment: 'Batch too large, split into chunks',
+          auditUserList: [{ auditUserName: 'Carol' }],
+        },
+      ],
+    },
+  })
+  const logsRaw = JSON.stringify({
+    success: true,
+    root: [
+      { gmtCreate: '2026-12-18 14:00:00', userNick: 'Alice', logLevel: 'INFO', logContent: 'Order created' },
+      { gmtCreate: '2026-12-18 14:05:00', userNick: 'Carol', logLevel: 'WARN', logContent: 'Order rejected' },
+    ],
+  })
+
+  const parsed = parseDmsOrderDetail(detail, null, { workflowRaw, auditRaw, logsRaw })
+  assert.equal(parsed.realStatus, 'reject')
+  assert.equal(parsed.gmtModified, '2026-12-19 05:00:00')
+  assert.equal(parsed.classifyDesc, 'Config Fix')
+  assert.equal(parsed.execModeDesc, 'Last auditor runs')
+  assert.equal(parsed.riskLevel, 'high')
+  assert.equal(parsed.targetDbName, 'app_db@prod.example.test:3306 [Orders]')
+  assert.equal(parsed.targetEnvType, 'product')
+  assert.equal(parsed.targetDbType, 'mysql')
+  assert.equal(parsed.execSql, 'UPDATE orders SET status = 2 WHERE id < 500000;')
+  assert.equal(parsed.rollbackSql, 'UPDATE orders SET status = 1 WHERE id < 500000;')
+  assert.deepEqual(parsed.relatedUsers, ['Alice', 'Bob'])
+  assert.equal(parsed.workflowInstanceId, 9001)
+  assert.equal(parsed.workflowStatusCode, 'REJECT')
+  assert.equal(parsed.workflowMessage, 'Approval rejected')
+  assert.deepEqual(parsed.riskReasons, ['High risk: update > 100k rows', 'Review required'])
+  assert.deepEqual(parsed.currentHandlers, ['Carol'])
+  assert.equal(parsed.rejectReason, 'Batch too large, split into chunks')
+  assert.equal(parsed.auditNodes.length, 2)
+  assert.equal(parsed.auditNodes[1].status, 'FAIL')
+  assert.equal(parsed.logs.length, 2)
+  assert.equal(parsed.logs[1].level, 'WARN')
 })

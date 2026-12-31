@@ -97,6 +97,7 @@ export class SqlCard {
   private dmsAuthRequired = false
   private activeOrder: DmsOrderSummary | null = null
   private orderOpen = false
+  private orderInitialTab: 'create' | 'mine' = 'create'
   private orderSeedSql = ''
   private orderRefreshing = false
   private maxRows: number
@@ -202,7 +203,8 @@ export class SqlCard {
     const slsInfo = isSls ? parseSlsQuery(effective) : null
     const info = classifySql(effective)
     const dmsReadOnly = this.deps.config.dms?.readOnly !== false
-    const canCreateOrder = isDms && this.deps.config.dms?.changeOrder === true && this.database !== '' && isDmsChangeSql(effective)
+    const canListOrders = isDms && this.deps.config.dms?.changeOrder === true
+    const canCreateOrder = canListOrders && this.database !== '' && isDmsChangeSql(effective)
     const refused = !isSls && (isDms ? dmsReadOnly : this.deps.config.readOnly) && info.kind !== 'read'
     const statement = info.statements > 1 ? String(info.statements) + ' ' + d.statements : info.keyword || 'SQL'
     const slsChip = slsInfo === null
@@ -249,8 +251,10 @@ export class SqlCard {
       isSls,
       timeRange: this.timeRange,
       canCreateOrder,
+      canListOrders,
       activeOrder: this.activeOrder,
       orderOpen: this.orderOpen,
+      orderInitialTab: this.orderInitialTab,
       orderSeedSql: this.orderSeedSql,
       orderRefreshing: this.orderRefreshing,
       maxStatements: this.deps.config.maxStatements,
@@ -285,6 +289,13 @@ export class SqlCard {
       onOpenInDbx: () => { void this.handoffToDbx() },
       onOpenOrder: () => {
         this.orderSeedSql = this.selection ?? this.effectiveSql()
+        this.orderInitialTab = 'create'
+        this.orderOpen = true
+        this.render()
+      },
+      onOpenOrderList: () => {
+        this.orderSeedSql = this.selection ?? this.effectiveSql()
+        this.orderInitialTab = 'mine'
         this.orderOpen = true
         this.render()
       },

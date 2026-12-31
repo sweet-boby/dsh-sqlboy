@@ -6,9 +6,9 @@ import { registerRoutes } from '../lib/infrastructure/http/routes.js'
 import {
   COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH,
   DMS_ORDER_CLOSE_PATH, DMS_ORDER_CONFIRM_INFO_PATH, DMS_ORDER_CREATE_PATH, DMS_ORDER_DETAIL_PATH,
-  DMS_ORDER_META_PATH, DMS_ORDER_MODIFY_ROWS_PATH, DMS_ORDER_MODIFY_SQL_PATH, DMS_ORDER_SUBMIT_PATH,
-  DMS_ORDER_USERS_PATH, EXECUTE_PATH, HEALTH_PATH, OPEN_IN_DBX_PATH, OPEN_TABLE_IN_DBX_PATH,
-  SCHEMA_PATH, TABLE_DETAILS_PATH, TOKEN_HEADER,
+  DMS_ORDER_LIST_PATH, DMS_ORDER_META_PATH, DMS_ORDER_MODIFY_ROWS_PATH, DMS_ORDER_MODIFY_SQL_PATH,
+  DMS_ORDER_SUBMIT_PATH, DMS_ORDER_USERS_PATH, EXECUTE_PATH, HEALTH_PATH, OPEN_IN_DBX_PATH,
+  OPEN_TABLE_IN_DBX_PATH, SCHEMA_PATH, TABLE_DETAILS_PATH, TOKEN_HEADER,
 } from '../lib/wire.js'
 
 const CONFIG = {
@@ -557,6 +557,26 @@ test('dms-order routes enforce auth, method, same-origin, validation, happy path
     },
     async submitOrderApproval(orderId) { calls.push('submit:' + String(orderId)) },
     async closeOrder(orderId, message) { calls.push('close:' + String(orderId) + ':' + message) },
+    async listMyOrders(opts) {
+      calls.push('list:' + String(opts.pageNumber) + ':' + String(opts.pageSize) + ':' + String(opts.orderStatus) + ':' + String(opts.pluginType ?? '') + ':' + String(opts.searchContent ?? ''))
+      return {
+        items: [{
+          orderId: 1001,
+          pluginType: 'DC_COMMON',
+          comment: 'fix row',
+          committer: 'alice',
+          gmtCreate: '2026-12-31 10:00:00',
+          gmtModified: '2026-12-31 10:05:00',
+          statusCode: 'closed',
+          statusDesc: 'Closed',
+          handlerNames: [],
+          detailUrl: summary.detailUrl,
+        }],
+        totalCount: 1,
+        pageNumber: opts.pageNumber ?? 1,
+        pageSize: opts.pageSize ?? 20,
+      }
+    },
   }
   const app = await boot({ dmsOrders })
   const auth = { [TOKEN_HEADER]: 'tok' }
@@ -578,6 +598,9 @@ test('dms-order routes enforce auth, method, same-origin, validation, happy path
     assert.equal((await post(app.url + DMS_ORDER_MODIFY_SQL_PATH, { orderId: 1001, sql: '' }, auth)).status, 400)
     assert.equal((await post(app.url + DMS_ORDER_SUBMIT_PATH, { orderId: -1 }, auth)).status, 400)
     assert.equal((await post(app.url + DMS_ORDER_CLOSE_PATH, { orderId: 1001, message: '  ' }, auth)).status, 400)
+    assert.equal((await fetch(app.url + DMS_ORDER_LIST_PATH + '?pageNumber=0', { headers: auth })).status, 400)
+    assert.equal((await fetch(app.url + DMS_ORDER_LIST_PATH + '?pageSize=99', { headers: auth })).status, 400)
+    assert.equal((await fetch(app.url + DMS_ORDER_LIST_PATH + '?orderStatus=BOGUS', { headers: auth })).status, 400)
     assert.equal(calls.length, 0)
 
     // Happy paths across all 9 routes
@@ -600,6 +623,10 @@ test('dms-order routes enforce auth, method, same-origin, validation, happy path
     assert.deepEqual(await (await fetch(app.url + DMS_ORDER_CONFIRM_INFO_PATH + '?orderId=1001', { headers: auth })).json(), { ok: true, confirmInfo })
     assert.deepEqual(await (await post(app.url + DMS_ORDER_SUBMIT_PATH, { orderId: 1001 }, auth)).json(), { ok: true })
     assert.deepEqual(await (await post(app.url + DMS_ORDER_CLOSE_PATH, { orderId: 1001, message: 'cancel draft' }, auth)).json(), { ok: true })
+    const listResp = await (await fetch(app.url + DMS_ORDER_LIST_PATH + '?pageNumber=2&pageSize=10&orderStatus=RUNNING&onlyDataChange=true&searchContent=seed', { headers: auth })).json()
+    assert.equal(listResp.ok, true)
+    assert.equal(listResp.page.totalCount, 1)
+    assert.equal(listResp.page.items[0].orderId, 1001)
 
     assert.deepEqual(calls, [
       'meta',
@@ -611,6 +638,7 @@ test('dms-order routes enforce auth, method, same-origin, validation, happy path
       'confirm:1001',
       'submit:1001',
       'close:1001:cancel draft',
+      'list:2:10:RUNNING:DATA_CORRECT:seed',
     ])
 
     // Gateway error code preservation

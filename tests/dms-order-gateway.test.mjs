@@ -286,6 +286,165 @@ test('DmsOrderGateway read-only detail/confirm retry once while mutating actions
 
   await assert.rejects(() => gw.closeOrder(900123, 'Cancel', sig()), e => e instanceof GatewayError && e.code === 'auth-required')
   assert.equal(bridge.calls.length - countBefore, 8)
+
+  mode = 'ok'
+  const listBridge = fakeBridge((fnBody, arg, _s, _n, options) => {
+    assert.equal(options?.target, 'order-page')
+    assert.equal(fnBody.includes('/order/list/commonSearch?searchSource=MY_ORDER'), true)
+    assert.equal(arg.pageNumber, 2)
+    assert.equal(arg.pageSize, 15)
+    assert.equal(arg.orderStatus, 'RUNNING')
+    return {
+      ok: true,
+      rawJson: JSON.stringify({
+        success: true,
+        root: {
+          countVO: { totalCount: 16 },
+          result: [{
+            id: 5001,
+            pluginType: 'DC_COMMON',
+            comment: 'Batch backfill',
+            committer: 'Alice',
+            gmtCreate: '2026-12-31 10:00:00',
+            statusCode: 'toaudit',
+            statusDesc: 'Approving',
+            handlerUserNickList: ['Bob'],
+          }],
+        },
+      }),
+    }
+  })
+  const listGw = new DmsOrderGateway({
+    bridge: listBridge,
+    resolveDatabase: async () => sampleEntry,
+    queryTimeoutMs: 5000,
+  })
+  const page = await listGw.listMyOrders({
+    pageNumber: 2,
+    pageSize: 15,
+    orderStatus: 'RUNNING',
+    pluginType: 'DATA_CORRECT',
+    searchContent: 'backfill',
+  }, sig())
+  assert.equal(page.totalCount, 16)
+  assert.equal(page.items.length, 1)
+  assert.equal(page.items[0].orderId, 5001)
+  assert.deepEqual(page.items[0].handlerNames, ['Bob'])
+})
+
+test('DmsOrderGateway listMyOrders sends offset/limit page object, status, pluginType, and searchContent', async () => {
+  let capturedScript = ''
+  const bridge = fakeBridge(fnBody => {
+    capturedScript = fnBody
+    return { ok: true, rawJson: JSON.stringify({ success: true, root: { totalCount: 0, result: [] } }) }
+  })
+  const gw = new DmsOrderGateway({
+    bridge,
+    resolveDatabase: async () => sampleEntry,
+    queryTimeoutMs: 5000,
+  })
+  await gw.listMyOrders({
+    pageNumber: 2,
+    pageSize: 15,
+    orderStatus: 'ALL',
+    pluginType: 'DATA_CORRECT',
+    searchContent: 'seed',
+  }, sig())
+
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
+  const seen = []
+  const prevFetch = globalThis.fetch
+  const prevDoc = globalThis.document
+  globalThis.document = { cookie: '_csrf=abc' }
+  globalThis.fetch = async (url, init) => {
+    seen.push({ url, body: JSON.parse(init.body) })
+    return { ok: true, status: 200, redirected: false, text: async () => JSON.stringify({ success: true, root: { totalCount: 0, result: [] } }) }
+  }
+  try {
+    const fn = new AsyncFunction('arg', capturedScript)
+    await fn({ pageNumber: 2, pageSize: 15, orderStatus: 'ALL', pluginType: 'DATA_CORRECT', searchContent: 'seed' })
+  } finally {
+    globalThis.fetch = prevFetch
+    globalThis.document = prevDoc
+  }
+  assert.equal(seen[0].url, '/order/list/commonSearch?searchSource=MY_ORDER&_csrf=abc')
+  assert.deepEqual(seen[0].body, {
+    resultType: 'AS_COMMITTER',
+    status: 'ALL',
+    pluginType: 'DATA_CORRECT',
+    page: { offset: 15, limit: 15 },
+    searchSource: 'MY_ORDER',
+    searchContent: 'seed',
+    _csrf: 'abc',
+  })
+})
+
+test('DmsOrderGateway getOrderDetail fetches logs, workflowx, and audit nodes with graceful fallback on errors', async () => {
+  let capturedScript = ''
+  const bridge = fakeBridge(fnBody => {
+    capturedScript = fnBody
+    return {
+      ok: true,
+      detailRaw: JSON.stringify({
+        success: true,
+        root: { id: 88, statusCode: 'closed', statusDesc: 'Closed', workflowInstanceId: 77, pluginExtraData: { realStatus: 'reject' } },
+      }),
+      checkListRaw: null,
+      workflowRaw: JSON.stringify({ success: true, root: { workflowInsCode: 'REJECT', realWorkKey: '55', runtimeMessage: 'Rejected' } }),
+      auditRaw: JSON.stringify({ success: true, root: { auditNodeVOList: [{ nodeId: 1, wfNodeName: 'Admin', nodeStatus: 'FAIL', operComment: 'No' }] } }),
+      logsRaw: JSON.stringify({ success: true, root: [{ gmtCreate: '2026-12-31 10:00:00', logLevel: 'WARN', logContent: 'Rejected' }] }),
+    }
+  })
+  const gw = new DmsOrderGateway({
+    bridge,
+    resolveDatabase: async () => sampleEntry,
+    queryTimeoutMs: 5000,
+  })
+  const detail = await gw.getOrderDetail(88, sig())
+  assert.equal(detail.realStatus, 'reject')
+  assert.equal(detail.rejectReason, 'No')
+  assert.equal(detail.auditNodes.length, 1)
+  assert.equal(detail.logs.length, 1)
+
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
+  const prevFetch = globalThis.fetch
+  const prevDoc = globalThis.document
+  globalThis.document = { cookie: '' }
+  const calledUrls = []
+  globalThis.fetch = async url => {
+    calledUrls.push(url)
+    if (url === '/order/detail') {
+      return {
+        ok: true,
+        status: 200,
+        redirected: false,
+        text: async () => JSON.stringify({
+          success: true,
+          root: { id: 88, workflowInstanceId: 77, pluginExtraData: { dcConfigDO: { currentTaskId: 10 }, taskCheckDOList: [{ checkStep: 'SQL_PARSE', checkStatus: 'SUCCESS' }] } },
+        }),
+      }
+    }
+    if (url === '/workflowx/loadWorkflowRuntimeInstance') {
+      return { ok: true, status: 200, redirected: false, text: async () => JSON.stringify({ success: true, root: { realWorkKey: '55' } }) }
+    }
+    if (url === '/order/logs') {
+      return { ok: false, status: 500, redirected: false, text: async () => 'err' }
+    }
+    return { ok: true, status: 200, redirected: false, text: async () => JSON.stringify({ success: true, root: { auditNodeVOList: [] } }) }
+  }
+  try {
+    const fn = new AsyncFunction('arg', capturedScript)
+    const evalOut = await fn({ orderId: 88 })
+    assert.equal(evalOut.ok, true)
+    assert.equal(evalOut.logsRaw, null)
+    assert.ok(evalOut.workflowRaw)
+    assert.ok(evalOut.auditRaw)
+    assert.equal(calledUrls.includes('/order/action'), false)
+    assert.equal(calledUrls.includes('/workflow/query-detail'), true)
+  } finally {
+    globalThis.fetch = prevFetch
+    globalThis.document = prevDoc
+  }
 })
 
 test('DmsOrderGateway in-page script appends _csrf cookie and flags HTTP 200 HTML / CsrfTokenInvalid', async () => {

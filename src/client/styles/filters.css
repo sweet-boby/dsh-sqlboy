@@ -353,10 +353,31 @@
   }
 
   .dsb-vf-cb {
+    appearance: none;
+    -webkit-appearance: none;
+    display: inline-grid;
+    place-items: center;
     @apply dsb:m-0 dsb:cursor-pointer dsb:flex-none;
     width: 14px;
     height: 14px;
-    accent-color: var(--dsb-filter-accent);
+    border-radius: 4px;
+    border: 1.5px solid var(--dsb-border-strong);
+    background: var(--dsb-base);
+    transition: background-color 140ms ease, border-color 140ms ease;
+  }
+
+  .dsb-vf-cb:checked {
+    background: var(--dsb-filter-accent);
+    border-color: var(--dsb-filter-accent);
+  }
+
+  .dsb-vf-cb:checked::after {
+    content: "";
+    width: 7px;
+    height: 4px;
+    border-left: 1.8px solid #ffffff;
+    border-bottom: 1.8px solid #ffffff;
+    transform: translateY(-0.5px) rotate(-45deg);
   }
 
   .dsb-vf-col-btn {
@@ -613,21 +634,24 @@
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsb-filter-accent) 18%, transparent);
   }
 
-  .dsb-fb-col {
-    flex: 0 1 160px;
-    min-width: 112px;
-    @apply dsb:cursor-pointer;
+  .dsb-fb-col-select {
+    flex: 0 1 168px;
+    min-width: 118px;
   }
 
-  .dsb-fb-op {
-    flex: 0 0 116px;
-    @apply dsb:cursor-pointer;
+  .dsb-fb-op-select {
+    flex: 0 0 124px;
   }
 
   .dsb-fb-val-wrap {
     flex: 1 1 180px;
     min-width: 110px;
     @apply dsb:flex dsb:items-center dsb:gap-1.5;
+  }
+
+  .dsb-fb-val-input {
+    height: var(--dsb-control-height);
+    font-size: 12px;
   }
 
   .dsb-fb-val-wrap[hidden] {
@@ -789,10 +813,31 @@
   }
 
   .dsb-distinct-item input[type="checkbox"] {
+    appearance: none;
+    -webkit-appearance: none;
+    display: inline-grid;
+    place-items: center;
     width: 14px;
     height: 14px;
-    accent-color: var(--dsb-filter-accent);
+    border-radius: 4px;
+    border: 1.5px solid var(--dsb-border-strong);
+    background: var(--dsb-base);
+    transition: background-color 140ms ease, border-color 140ms ease;
     @apply dsb:cursor-pointer dsb:flex-none;
+  }
+
+  .dsb-distinct-item input[type="checkbox"]:checked {
+    background: var(--dsb-filter-accent);
+    border-color: var(--dsb-filter-accent);
+  }
+
+  .dsb-distinct-item input[type="checkbox"]:checked::after {
+    content: "";
+    width: 7px;
+    height: 4px;
+    border-left: 1.8px solid #ffffff;
+    border-bottom: 1.8px solid #ffffff;
+    transform: translateY(-0.5px) rotate(-45deg);
   }
 
   .dsb-distinct-label {

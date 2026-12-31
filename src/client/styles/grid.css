@@ -372,18 +372,18 @@
     @apply dsb:italic;
   }
 
-  .dsb-detail-value .dsb-json-key {
+  :is(.dsb-detail-value, .dsb-record-val) .dsb-json-key {
     color: var(--shiki-token-keyword, var(--dsb-filter-accent));
   }
 
-  .dsb-detail-value .dsb-json-string {
+  :is(.dsb-detail-value, .dsb-record-val) .dsb-json-string {
     color: var(--shiki-token-string, var(--dsb-success));
   }
 
-  .dsb-detail-value .dsb-json-number {
+  :is(.dsb-detail-value, .dsb-record-val) .dsb-json-number {
     color: var(--shiki-token-constant, var(--dsb-text));
   }
 
-  .dsb-detail-value .dsb-json-literal {
+  :is(.dsb-detail-value, .dsb-record-val) .dsb-json-literal {
     color: var(--shiki-token-function, var(--dsb-text));
   }

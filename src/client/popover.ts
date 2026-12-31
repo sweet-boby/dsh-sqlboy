@@ -4,6 +4,8 @@
  * The Host renders the conversation; this element is appended to the document
  * body so it can escape the result panel's scroll container, and it is removed
  * on any dismissal path: outside pointer, Escape, scroll, or disposal.
+ * Nested Radix portals inside `[data-dsb-portal]` (such as Select dropdowns
+ * opened inside a React popover) do not prematurely dismiss the parent surface.
  *
  * @module dsh-sqlboy/client/popover
  */
@@ -16,12 +18,16 @@ export interface PopoverOptions {
   readonly align?: 'left' | 'right'
   /** Whether a pointer press outside the surface closes it. */
   readonly dismissOnPointer?: boolean
+  /** Optional cleanup invoked once when this surface closes. */
+  readonly onClose?: () => void
 }
 
 /** A single dismissible surface. */
 export class Popover {
   private surface: HTMLElement | null = null
   private detach: (() => void) | null = null
+  private onClose: (() => void) | null = null
+  private closing = false
 
   /** Whether a surface is currently open. */
   get isOpen(): boolean {
@@ -42,6 +48,7 @@ export class Popover {
     document.body.append(surface)
     place(surface, anchor, options.align ?? 'left')
     this.surface = surface
+    this.onClose = options.onClose ?? null
     this.detach = listen(surface, () => { this.close() }, options.dismissOnPointer ?? true)
   }
 
@@ -50,12 +57,21 @@ export class Popover {
     if (this.surface !== null) place(this.surface, anchor, 'left')
   }
 
-  /** Remove the surface. */
+  /** Remove the surface and invoke its optional `onClose` callback once. */
   close(): void {
-    this.detach?.()
-    this.detach = null
-    this.surface?.remove()
-    this.surface = null
+    if (this.closing) return
+    this.closing = true
+    try {
+      this.detach?.()
+      this.detach = null
+      const callback = this.onClose
+      this.onClose = null
+      this.surface?.remove()
+      this.surface = null
+      callback?.()
+    } finally {
+      this.closing = false
+    }
   }
 
   /** Close and release every listener. */
@@ -64,20 +80,29 @@ export class Popover {
   }
 }
 
+/** Whether a node sits inside a Radix portal layer owned by dsh-sqlboy. */
+function isInsidePortal(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('[data-dsb-portal]') !== null
+}
+
 /** Attach the dismissal listeners; returns their remover. */
 function listen(surface: HTMLElement, close: () => void, dismissOnPointer: boolean): () => void {
   const onPointer = (event: Event): void => {
     const target = event.target
     if (target instanceof Node && surface.contains(target)) return
+    if (isInsidePortal(target)) return
     close()
   }
   const onKey = (event: Event): void => {
     const keyboard = event as KeyboardEvent
     if (keyboard.key !== 'Escape') return
+    if (document.querySelector('[data-dsb-portal] [data-state="open"]') !== null) return
     close()
   }
   const onScroll = (event: Event): void => {
-    if (event.target instanceof Node && surface.contains(event.target)) return
+    const target = event.target
+    if (target instanceof Node && surface.contains(target)) return
+    if (isInsidePortal(target)) return
     close()
   }
   // The press that opens the surface must not also dismiss it, so the listener

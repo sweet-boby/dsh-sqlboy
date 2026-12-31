@@ -68,6 +68,19 @@ export type CopyKey =
   | 'orderStatusNew' | 'orderStatusApproving' | 'orderStatusClosed' | 'orderStatusFailed' | 'orderStatusSuccess'
   | 'orderCheckPass' | 'orderCheckFail' | 'orderCheckWarn' | 'orderCheckRunning' | 'orderCheckUnknown'
   | 'orderActionFailed' | 'orderSqlTooLarge'
+  | 'orderStepForm' | 'orderStepPrecheck' | 'orderStepDone' | 'orderOptional'
+  | 'orderNeedSql' | 'orderNeedComment' | 'orderNeedRows' | 'orderNeedMeta' | 'orderTypeCommon'
+  | 'myOrders' | 'orderTabNew' | 'orderTabMine'
+  | 'orderFilterAll' | 'orderFilterRunning' | 'orderFilterFinished'
+  | 'orderOnlyDataChange' | 'orderListEmpty' | 'orderListLoading'
+  | 'orderHandlers' | 'orderBackToList' | 'orderTotalCount' | 'orderViewDetail'
+  | 'orderStatusRejected' | 'orderStatusCancelled' | 'orderSearchPlaceholder'
+  | 'orderRejectReasonTitle' | 'orderWorkflowTitle'
+  | 'orderAuditPending' | 'orderAuditApproved' | 'orderAuditRejected' | 'orderAuditCandidates'
+  | 'orderRiskTitle' | 'orderRiskHigh' | 'orderRiskMedium' | 'orderRiskLow'
+  | 'orderLogsTitle' | 'orderBasicInfoTitle' | 'orderCommitter'
+  | 'orderCreateTime' | 'orderUpdateTime' | 'orderCopySql' | 'orderRollbackSqlTitle'
+  | 'orderExpand' | 'orderCollapse' | 'orderStatusDescLabel'
 
 const ZH: Record<CopyKey, string> = {
   loadingTargets: '正在加载连接…',
@@ -375,6 +388,51 @@ const ZH: Record<CopyKey, string> = {
   orderCheckUnknown: '未知',
   orderActionFailed: '操作失败',
   orderSqlTooLarge: 'SQL 超过 200KB 文本上限',
+  orderStepForm: '填写变更',
+  orderStepPrecheck: '预检核对',
+  orderStepDone: '提交审批',
+  orderOptional: '选填',
+  orderNeedSql: '请填写变更 SQL',
+  orderNeedComment: '请填写业务背景后即可创建',
+  orderNeedRows: '请填写大于 0 的影响行数',
+  orderNeedMeta: '正在等待工单选项加载',
+  orderTypeCommon: '普通数据变更',
+  myOrders: '我的工单',
+  orderTabNew: '新建工单',
+  orderTabMine: '我的工单',
+  orderFilterAll: '全部',
+  orderFilterRunning: '进行中',
+  orderFilterFinished: '已结束',
+  orderOnlyDataChange: '仅数据变更',
+  orderListEmpty: '暂无符合条件的工单',
+  orderListLoading: '正在加载工单列表…',
+  orderHandlers: '当前处理人',
+  orderBackToList: '返回列表',
+  orderTotalCount: '共 {total} 条',
+  orderViewDetail: '查看详情',
+  orderStatusRejected: '审批拒绝',
+  orderStatusCancelled: '已取消',
+  orderSearchPlaceholder: '搜索工单号或说明…',
+  orderRejectReasonTitle: '拒审 / 失败原因',
+  orderWorkflowTitle: '审批流程',
+  orderAuditPending: '待审批',
+  orderAuditApproved: '已通过',
+  orderAuditRejected: '已拒绝',
+  orderAuditCandidates: '待审人',
+  orderRiskTitle: '风险评估',
+  orderRiskHigh: '高风险',
+  orderRiskMedium: '中风险',
+  orderRiskLow: '低风险',
+  orderLogsTitle: '操作日志',
+  orderBasicInfoTitle: '基本信息',
+  orderCommitter: '提交人',
+  orderCreateTime: '提交时间',
+  orderUpdateTime: '更新时间',
+  orderCopySql: '复制 SQL',
+  orderRollbackSqlTitle: '回滚 SQL',
+  orderExpand: '展开',
+  orderCollapse: '收起',
+  orderStatusDescLabel: '状态说明',
   clearSearch: '清空搜索',
 }
 
@@ -684,6 +742,51 @@ const EN: Record<CopyKey, string> = {
   orderCheckUnknown: 'UNKNOWN',
   orderActionFailed: 'Action failed',
   orderSqlTooLarge: 'SQL exceeds 200KB text limit',
+  orderStepForm: 'Draft',
+  orderStepPrecheck: 'Precheck',
+  orderStepDone: 'Approval',
+  orderOptional: 'Optional',
+  orderNeedSql: 'Enter change SQL',
+  orderNeedComment: 'Add a reason to continue',
+  orderNeedRows: 'Enter a positive row count',
+  orderNeedMeta: 'Waiting for order options',
+  orderTypeCommon: 'Data change',
+  myOrders: 'My orders',
+  orderTabNew: 'New order',
+  orderTabMine: 'My orders',
+  orderFilterAll: 'All',
+  orderFilterRunning: 'Active',
+  orderFilterFinished: 'Finished',
+  orderOnlyDataChange: 'Data change only',
+  orderListEmpty: 'No matching orders',
+  orderListLoading: 'Loading orders…',
+  orderHandlers: 'Approvers',
+  orderBackToList: 'Back to list',
+  orderTotalCount: '{total} total',
+  orderViewDetail: 'Details',
+  orderStatusRejected: 'Rejected',
+  orderStatusCancelled: 'Cancelled',
+  orderSearchPlaceholder: 'Search order ID or description…',
+  orderRejectReasonTitle: 'Rejection / failure reason',
+  orderWorkflowTitle: 'Approval workflow',
+  orderAuditPending: 'Pending',
+  orderAuditApproved: 'Approved',
+  orderAuditRejected: 'Rejected',
+  orderAuditCandidates: 'Approvers',
+  orderRiskTitle: 'Risk assessment',
+  orderRiskHigh: 'High risk',
+  orderRiskMedium: 'Medium risk',
+  orderRiskLow: 'Low risk',
+  orderLogsTitle: 'Operation logs',
+  orderBasicInfoTitle: 'Order details',
+  orderCommitter: 'Submitter',
+  orderCreateTime: 'Created',
+  orderUpdateTime: 'Updated',
+  orderCopySql: 'Copy SQL',
+  orderRollbackSqlTitle: 'Rollback SQL',
+  orderExpand: 'Expand',
+  orderCollapse: 'Collapse',
+  orderStatusDescLabel: 'Status detail',
   clearSearch: 'Clear search',
 }
 

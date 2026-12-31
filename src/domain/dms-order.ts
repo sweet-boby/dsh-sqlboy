@@ -18,6 +18,25 @@ export const DMS_ORDER_MAX_TEXT_SQL_BYTES = 200_000
 /** Base page URL for DMS Data Change Order details. */
 const DMS_ORDER_DETAIL_BASE_URL = 'https://dms.aliyun.com/order/page/DATA_CORRECT/detail/'
 
+/** Base page URL for DMS permission order details. */
+const DMS_APPLY_AUTH_DETAIL_BASE_URL = 'https://dms.aliyun.com/order/page/APPLY_AUTH/detail/'
+
+/** Base page URL for DMS data export order details. */
+const DMS_DATA_EXPORT_DETAIL_BASE_URL = 'https://dms.aliyun.com/order/page/DATA_EXPORT/detail/'
+
+/** Human-readable fallback labels for standard DMS precheck `checkStep` codes. */
+const CHECK_STEP_LABELS: Readonly<Record<string, string>> = {
+  SQL_PARSE: 'SQL 拆分',
+  SQL_TYPE_CHECK: '类型检查',
+  PERMISSION_CHECK: '权限检查',
+  PERM_CHECK: '权限检查',
+  SQL_REVIEW: 'SQL 审核',
+  AFFECT_ROWS_CHECK: '影响行数检查',
+  ROW_CHECK: '影响行数检查',
+  SCAN_ROW_CHECK: '扫描行数检查',
+  BACKUP_CHECK: '备份检查',
+}
+
 /** Leading `-- comment:` / `# comment:` directive line. */
 const COMMENT_DIRECTIVE_LINE = /^(?:--|#)\s*comment\s*[:=]\s*(.+?)\s*$/iu
 
@@ -77,19 +96,67 @@ export interface DmsOrderSubmitConfirmInfo {
   readonly ignoreAffectRows: boolean
 }
 
+/** Normalized status of one approval workflow node returned by `/workflow/query-detail`. */
+export type DmsOrderAuditNodeStatus = 'PASS' | 'FAIL' | 'PENDING' | 'UNKNOWN'
+
+/** One approval step in the DMS workflow timeline. */
+export interface DmsOrderAuditNode {
+  readonly nodeId: number | null
+  readonly name: string
+  readonly status: DmsOrderAuditNodeStatus
+  readonly operatorName: string | null
+  readonly operTime: string | null
+  readonly comment: string
+  readonly candidates: readonly string[]
+}
+
+/** One chronological entry returned by DMS `/order/logs`. */
+export interface DmsOrderLogEntry {
+  readonly time: string | null
+  readonly user: string | null
+  readonly level: 'INFO' | 'WARN' | 'ERROR'
+  readonly content: string
+}
+
+/** Optional supplemental raw JSON bodies fetched alongside `POST /order/detail`. */
+export interface DmsOrderDetailSupplements {
+  readonly workflowRaw?: string | null | undefined
+  readonly auditRaw?: string | null | undefined
+  readonly logsRaw?: string | null | undefined
+}
+
 /** Normalized view of one DMS Data Change Order. */
 export interface DmsOrderSummary {
   readonly orderId: number
   readonly statusCode: string
   readonly statusDesc: string
+  readonly realStatus: string | null
   readonly workflowStatusDesc: string | null
   readonly comment: string
   readonly committer: string | null
   readonly gmtCreate: string | null
+  readonly gmtModified: string | null
   readonly taskId: number | null
   readonly actualAffectRows: number | null
   readonly estimateAffectRows: number | null
   readonly execMode: string | null
+  readonly classifyDesc: string | null
+  readonly execModeDesc: string | null
+  readonly riskLevel: string | null
+  readonly targetDbName: string | null
+  readonly targetEnvType: string | null
+  readonly targetDbType: string | null
+  readonly execSql: string | null
+  readonly rollbackSql: string | null
+  readonly relatedUsers: readonly string[]
+  readonly workflowInstanceId: number | null
+  readonly workflowStatusCode: string | null
+  readonly workflowMessage: string | null
+  readonly riskReasons: readonly string[]
+  readonly currentHandlers: readonly string[]
+  readonly rejectReason: string | null
+  readonly auditNodes: readonly DmsOrderAuditNode[]
+  readonly logs: readonly DmsOrderLogEntry[]
   readonly detailUrl: string
   readonly checks: readonly DmsOrderCheckItem[]
   readonly precheckFinished: boolean
@@ -110,9 +177,51 @@ export interface DmsCreateOrderInput {
   readonly relatedUserIds?: readonly number[] | undefined
 }
 
+/** Status filter accepted by DMS `/order/list/commonSearch`. */
+export type DmsOrderStatusFilter = 'ALL' | 'RUNNING' | 'FINISHED'
+
+/** One order row returned by DMS `/order/list/commonSearch`. */
+export interface DmsOrderListItem {
+  readonly orderId: number
+  readonly pluginType: string
+  readonly comment: string
+  readonly committer: string | null
+  readonly gmtCreate: string | null
+  readonly gmtModified: string | null
+  readonly statusCode: string
+  readonly statusDesc: string
+  readonly handlerNames: readonly string[]
+  readonly detailUrl: string
+}
+
+/** Paginated list of orders submitted by the signed-in DMS user. */
+export interface DmsOrderListPage {
+  readonly items: readonly DmsOrderListItem[]
+  readonly totalCount: number
+  readonly pageNumber: number
+  readonly pageSize: number
+}
+
 /** Build the DMS web console detail URL for one Data Change Order. */
 export function dmsOrderDetailUrl(orderId: number): string {
   return DMS_ORDER_DETAIL_BASE_URL + String(orderId)
+}
+
+/**
+ * Build the DMS web console detail URL matched to an order's plugin type.
+ * @param orderId - DMS order id.
+ * @param pluginType - DMS order plugin type (for example `DC_COMMON`, `PERM_APPLY`, `DATA_EXPORT`).
+ * @returns console detail URL.
+ */
+export function dmsOrderUrlForPlugin(orderId: number, pluginType: string): string {
+  const upper = pluginType.trim().toUpperCase()
+  if (upper === 'PERM_APPLY' || upper === 'OWNER_APPLY') {
+    return DMS_APPLY_AUTH_DETAIL_BASE_URL + String(orderId)
+  }
+  if (upper === 'DATA_EXPORT') {
+    return DMS_DATA_EXPORT_DETAIL_BASE_URL + String(orderId)
+  }
+  return dmsOrderDetailUrl(orderId)
 }
 
 /** Narrow a value to a non-null, non-array object record. */
@@ -562,8 +671,9 @@ function parseCheckItems(rawList: readonly unknown[]): DmsOrderCheckItem[] {
   const checks: DmsOrderCheckItem[] = []
   for (const item of rawList) {
     if (!isRecord(item)) continue
-    const step = pickFirstString(item, ['checkType', 'step', 'type']) ?? ''
-    const label = pickFirstString(item, ['checkTypeDesc', 'checkName', 'label', 'name']) ?? step
+    const step = pickFirstString(item, ['checkStep', 'checkType', 'step', 'type']) ?? ''
+    const explicitLabel = pickFirstString(item, ['checkTypeDesc', 'checkName', 'stepName', 'label', 'name'])
+    const label = explicitLabel ?? CHECK_STEP_LABELS[step.toUpperCase()] ?? step
     const status = normalizeCheckStatus(item.checkStatus ?? item.status)
     const rawMsg = item.checkResult ?? item.message ?? item.detail
     checks.push({
@@ -576,14 +686,213 @@ function parseCheckItems(rawList: readonly unknown[]): DmsOrderCheckItem[] {
   return checks
 }
 
+/** Safely decode basic HTML entities and strip markup from DMS workflow reason strings. */
+function stripHtmlText(raw: string): string {
+  return raw
+    .replace(/<br\s*\/?>/giu, ' ')
+    .replace(/<[^>]+>/gu, '')
+    .replaceAll('&amp;', '&')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll('&#x27;', "'")
+    .replace(/\s+/gu, ' ')
+    .trim()
+}
+
+/** Parse a string or nullable-text field preserving SQL indentation except blank-only values. */
+function toNonBlankSql(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  return value.trim().length > 0 ? value : null
+}
+
+/** Normalize an array of strings or user records into trimmed display names. */
+function parseNameList(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const names: string[] = []
+  for (const item of value) {
+    if (typeof item === 'string') {
+      const trimmed = item.trim()
+      if (trimmed.length > 0) names.push(trimmed)
+    } else if (isRecord(item)) {
+      const name = pickFirstString(item, ['nickName', 'auditUserName', 'userName', 'name', 'displayName'])
+      if (name !== null) names.push(name)
+    }
+  }
+  return names
+}
+
+/** Parse a supplemental JSON body without throwing on malformed payloads. */
+function tryParseJsonRecord(rawJson: string | null | undefined): Record<string, unknown> | null {
+  if (rawJson === undefined || rawJson === null || rawJson.trim().length === 0) return null
+  try {
+    const parsed: unknown = JSON.parse(rawJson)
+    if (!isRecord(parsed) || parsed.success === false) return null
+    return parsed
+  } catch (err) {
+    void err
+    return null
+  }
+}
+
+/** Map DMS workflow `nodeStatus` strings onto {@link DmsOrderAuditNodeStatus}. */
+function normalizeAuditNodeStatus(raw: unknown): DmsOrderAuditNodeStatus {
+  if (typeof raw !== 'string') return 'UNKNOWN'
+  const upper = raw.trim().toUpperCase()
+  switch (upper) {
+    case 'SUCCESS':
+    case 'PASS':
+    case 'PASSED':
+    case 'APPROVED':
+    case 'AGREE':
+    case 'OK':
+      return 'PASS'
+    case 'FAIL':
+    case 'FAILED':
+    case 'REJECT':
+    case 'REJECTED':
+    case 'DENY':
+    case 'ERROR':
+      return 'FAIL'
+    case 'WAIT':
+    case 'WAITING':
+    case 'AUDITING':
+    case 'RUNNING':
+    case 'PENDING':
+    case 'PROCESSING':
+    case 'TO_AUDIT':
+    case 'DOING':
+    case 'INIT':
+      return 'PENDING'
+    default:
+      return 'UNKNOWN'
+  }
+}
+
+/** Parse DMS `/workflowx/loadWorkflowRuntimeInstance` response (best-effort). */
+function parseWorkflowSupplement(rawJson: string | null | undefined): {
+  readonly workflowStatusCode: string | null
+  readonly workflowMessage: string | null
+  readonly riskReasons: readonly string[]
+  readonly currentHandlers: readonly string[]
+} {
+  const envelope = tryParseJsonRecord(rawJson)
+  const root = envelope !== null && isRecord(envelope.root) ? envelope.root : null
+  if (root === null) {
+    return { workflowStatusCode: null, workflowMessage: null, riskReasons: [], currentHandlers: [] }
+  }
+  const riskReasons = Array.isArray(root.reasons)
+    ? root.reasons
+      .filter((entry): entry is string => typeof entry === 'string')
+      .map(stripHtmlText)
+      .filter(text => text.length > 0)
+    : []
+  return {
+    workflowStatusCode: toNonEmptyString(root.workflowInsCode),
+    workflowMessage: toNonEmptyString(root.runtimeMessage),
+    riskReasons,
+    currentHandlers: parseNameList(root.currentHandlers),
+  }
+}
+
+/** Parse DMS `/workflow/query-detail` `auditNodeVOList` entries (best-effort). */
+function parseAuditNodes(rawJson: string | null | undefined): DmsOrderAuditNode[] {
+  const envelope = tryParseJsonRecord(rawJson)
+  const root = envelope !== null && isRecord(envelope.root) ? envelope.root : null
+  const list = root !== null && Array.isArray(root.auditNodeVOList) ? root.auditNodeVOList : []
+  const nodes: DmsOrderAuditNode[] = []
+  for (const item of list) {
+    if (!isRecord(item)) continue
+    const name = pickFirstString(item, ['wfNodeName', 'nodeName', 'name']) ?? ''
+    if (name.length === 0) continue
+    nodes.push({
+      nodeId: toPositiveInt(item.nodeId),
+      name,
+      status: normalizeAuditNodeStatus(item.nodeStatus ?? item.nodeStatusDesc),
+      operatorName: pickFirstString(item, ['operUserName', 'operatorName']),
+      operTime: pickFirstString(item, ['operTime', 'nodeGmtModified']),
+      comment: toNonEmptyString(item.operComment) ?? '',
+      candidates: parseNameList(item.auditUserList),
+    })
+  }
+  return nodes
+}
+
+/** Parse DMS `/order/logs` entries (best-effort). */
+function parseOrderLogs(rawJson: string | null | undefined): DmsOrderLogEntry[] {
+  const envelope = tryParseJsonRecord(rawJson)
+  const list = envelope !== null && Array.isArray(envelope.root) ? envelope.root : []
+  const entries: DmsOrderLogEntry[] = []
+  for (const item of list) {
+    if (!isRecord(item)) continue
+    const content = toNonEmptyString(item.logContent) ?? ''
+    if (content.length === 0) continue
+    const rawLevel = (toNonEmptyString(item.logLevel) ?? 'INFO').toUpperCase()
+    const level: 'INFO' | 'WARN' | 'ERROR' = rawLevel === 'ERROR' || rawLevel === 'FATAL'
+      ? 'ERROR'
+      : rawLevel === 'WARN' || rawLevel === 'WARNING'
+        ? 'WARN'
+        : 'INFO'
+    entries.push({
+      time: toNonEmptyString(item.gmtCreate),
+      user: toNonEmptyString(item.userNick),
+      level,
+      content,
+    })
+  }
+  return entries
+}
+
+/** Derive the clearest rejection or failure reason from workflow nodes, logs, and status metadata. */
+function deriveRejectReason(
+  realStatus: string | null,
+  workflowStatusCode: string | null,
+  workflowMessage: string | null,
+  auditNodes: readonly DmsOrderAuditNode[],
+  logs: readonly DmsOrderLogEntry[],
+): string | null {
+  const failedNode = auditNodes.find(node => node.status === 'FAIL' && node.comment.length > 0)
+  if (failedNode !== undefined) return failedNode.comment
+
+  const lowerReal = realStatus?.toLowerCase() ?? ''
+  const upperWf = workflowStatusCode?.toUpperCase() ?? ''
+  const isRejectedOrFailed = lowerReal === 'reject'
+    || lowerReal === 'rejected'
+    || lowerReal === 'fail'
+    || lowerReal === 'failed'
+    || upperWf === 'REJECT'
+    || upperWf === 'REJECTED'
+    || upperWf === 'FAIL'
+    || upperWf === 'FAILED'
+
+  if (isRejectedOrFailed) {
+    for (let i = logs.length - 1; i >= 0; i -= 1) {
+      const entry = logs[i]
+      if (entry === undefined) continue
+      const lower = entry.content.toLowerCase()
+      if (entry.content.includes('拒绝') || entry.content.includes('失败') || lower.includes('reject') || lower.includes('fail')) {
+        return entry.content
+      }
+    }
+    if (workflowMessage !== null) return workflowMessage
+  }
+  return null
+}
+
 /**
- * Parse DMS `POST /order/detail` and optional `getTaskCheckList` response into
- * a normalized {@link DmsOrderSummary}.
+ * Parse DMS `POST /order/detail` and optional check/workflow/audit/log responses
+ * into a normalized {@link DmsOrderSummary}.
  * @param rawJson - raw JSON body from `POST /order/detail`.
  * @param rawCheckListJson - optional raw JSON body from `getTaskCheckList`.
- * @returns order summary including precheck status and approval readiness.
+ * @param supplements - optional workflow, audit-node, and operation-log JSON bodies.
+ * @returns order summary including precheck status, approval workflow, SQL, and logs.
  */
-export function parseDmsOrderDetail(rawJson: string, rawCheckListJson?: string | null): DmsOrderSummary {
+export function parseDmsOrderDetail(
+  rawJson: string,
+  rawCheckListJson?: string | null,
+  supplements?: DmsOrderDetailSupplements,
+): DmsOrderSummary {
   const envelope = parseJsonRecord(rawJson, 'DMS order detail')
   if (envelope.success === false) {
     throw new DmsQueryError('gateway-error', pickEnvelopeError(envelope, 'Failed to load DMS order detail'))
@@ -600,16 +909,39 @@ export function parseDmsOrderDetail(rawJson: string, rawCheckListJson?: string |
   const comment = toNonEmptyString(order.comment) ?? ''
   const committer = toNonEmptyString(order.committer)
   const gmtCreate = toNonEmptyString(order.gmtCreate)
+  const gmtModified = toNonEmptyString(order.gmtModified)
+  const workflowInstanceId = toPositiveInt(order.workflowInstanceId)
+  const relatedUsers = parseNameList(order.relatedUserNickList)
 
   const extra = isRecord(order.pluginExtraData) ? order.pluginExtraData : null
   const param = isRecord(order.pluginParam) ? order.pluginParam : null
   const dcConfigDO = extra !== null && isRecord(extra.dcConfigDO) ? extra.dcConfigDO : null
   const dcTaskDO = extra !== null && isRecord(extra.dcTaskDO) ? extra.dcTaskDO : null
+  const detailDO = extra !== null && isRecord(extra.detailDO) ? extra.detailDO : null
+  const riskInfo = dcConfigDO !== null && isRecord(dcConfigDO.riskInfo) ? dcConfigDO.riskInfo : null
+  const dbList = extra !== null && Array.isArray(extra.databaseList) ? extra.databaseList : []
+  const firstDb = dbList.length > 0 && isRecord(dbList[0]) ? dbList[0] : null
+  const dbBaseInfo = extra !== null && isRecord(extra.dbBaseInfo) ? extra.dbBaseInfo : null
 
+  const realStatus = pickFirstString(extra, ['realStatus'])
   const taskId = toPositiveInt(dcConfigDO?.currentTaskId) ?? toPositiveInt(dcTaskDO?.id)
-  const actualAffectRows = toNonNegativeInt(dcTaskDO?.actualAffectRows)
-  const estimateAffectRows = toNonNegativeInt(param?.estimateAffectRows)
+  const actualAffectRows = toNonNegativeInt(dcTaskDO?.actualAffectRows) ?? toNonNegativeInt(detailDO?.actualAffectRows)
+  const estimateAffectRows = toNonNegativeInt(param?.estimateAffectRows) ?? toNonNegativeInt(detailDO?.estimateAffectRows)
   const execMode = pickFirstString(extra, ['execMode']) ?? pickFirstString(param, ['execMode'])
+  const classifyDesc = pickFirstString(param, ['classifyDesc'])
+  const execModeDesc = pickFirstString(param, ['execModeDesc'])
+  const riskLevel = pickFirstString(riskInfo, ['riskLevel']) ?? pickFirstString(param, ['riskLevel'])
+
+  const targetDbName = pickFirstString(firstDb, ['searchName', 'schemaName'])
+    ?? pickFirstString(dbBaseInfo, ['dbFullName'])
+  const targetEnvType = pickFirstString(firstDb, ['envType']) ?? pickFirstString(dbBaseInfo, ['envType'])
+  const targetDbType = pickFirstString(firstDb, ['dbType']) ?? pickFirstString(dbBaseInfo, ['dbType'])
+
+  const execSql = toNonBlankSql(detailDO?.exeSQL)
+    ?? toNonBlankSql(detailDO?.execSQL)
+    ?? toNonBlankSql(param?.execSql)
+  const rollbackSql = toNonBlankSql(detailDO?.rbSQL)
+    ?? toNonBlankSql(param?.rbSQL)
 
   let rawChecks: readonly unknown[] = []
   if (rawCheckListJson !== undefined && rawCheckListJson !== null && rawCheckListJson.trim().length > 0) {
@@ -624,18 +956,42 @@ export function parseDmsOrderDetail(rawJson: string, rawCheckListJson?: string |
   const precheckPassed = precheckFinished && checks.every(item => item.status !== 'FAIL')
   const canSubmitApproval = statusCode.toLowerCase() === 'new' && precheckFinished && precheckPassed
 
+  const wf = parseWorkflowSupplement(supplements?.workflowRaw)
+  const auditNodes = parseAuditNodes(supplements?.auditRaw)
+  const logs = parseOrderLogs(supplements?.logsRaw)
+  const rejectReason = deriveRejectReason(realStatus, wf.workflowStatusCode, wf.workflowMessage, auditNodes, logs)
+
   return {
     orderId,
     statusCode,
     statusDesc,
+    realStatus,
     workflowStatusDesc,
     comment,
     committer,
     gmtCreate,
+    gmtModified,
     taskId,
     actualAffectRows,
     estimateAffectRows,
     execMode,
+    classifyDesc,
+    execModeDesc,
+    riskLevel,
+    targetDbName,
+    targetEnvType,
+    targetDbType,
+    execSql,
+    rollbackSql,
+    relatedUsers,
+    workflowInstanceId,
+    workflowStatusCode: wf.workflowStatusCode,
+    workflowMessage: wf.workflowMessage,
+    riskReasons: wf.riskReasons,
+    currentHandlers: wf.currentHandlers,
+    rejectReason,
+    auditNodes,
+    logs,
     detailUrl: dmsOrderDetailUrl(orderId),
     checks,
     precheckFinished,
@@ -673,5 +1029,63 @@ export function parseDmsActionAck(rawJson: string): void {
   const root = parseJsonRecord(rawJson, 'DMS order action')
   if (root.success !== true) {
     throw new DmsQueryError('gateway-error', pickEnvelopeError(root, 'DMS order action failed'))
+  }
+}
+
+/**
+ * Parse DMS `POST /order/list/commonSearch` into a normalized {@link DmsOrderListPage}.
+ * @param rawJson - raw JSON response body.
+ * @param pageNumber - requested 1-based page number.
+ * @param pageSize - requested page size.
+ * @returns normalized order items and total count.
+ */
+export function parseDmsOrderList(rawJson: string, pageNumber: number, pageSize: number): DmsOrderListPage {
+  const envelope = parseJsonRecord(rawJson, 'DMS order list')
+  if (envelope.success === false) {
+    throw new DmsQueryError('gateway-error', pickEnvelopeError(envelope, 'Failed to load DMS order list'))
+  }
+  const root = envelope.root
+  let rawItems: readonly unknown[] = []
+  let totalCount: number | null = null
+  if (Array.isArray(root)) {
+    rawItems = root
+    totalCount = toNonNegativeInt(envelope.totalCount) ?? toNonNegativeInt(envelope.count)
+  } else if (isRecord(root)) {
+    if (Array.isArray(root.result)) rawItems = root.result
+    else if (Array.isArray(root.list)) rawItems = root.list
+    const countVO = isRecord(root.countVO) ? root.countVO : null
+    totalCount = toNonNegativeInt(countVO?.totalCount)
+      ?? toNonNegativeInt(root.totalCount)
+      ?? toNonNegativeInt(envelope.totalCount)
+  }
+  const items: DmsOrderListItem[] = []
+  for (const entry of rawItems) {
+    if (!isRecord(entry)) continue
+    const orderId = toPositiveInt(entry.id) ?? toPositiveInt(entry.orderId)
+    if (orderId === null) continue
+    const pluginType = toNonEmptyString(entry.pluginType) ?? 'DC_COMMON'
+    const statusCode = toNonEmptyString(entry.statusCode) ?? ''
+    const statusDesc = toNonEmptyString(entry.statusDesc) ?? statusCode
+    const handlerNames = Array.isArray(entry.handlerUserNickList)
+      ? entry.handlerUserNickList.filter((name): name is string => typeof name === 'string' && name.trim().length > 0).map(name => name.trim())
+      : []
+    items.push({
+      orderId,
+      pluginType,
+      comment: toNonEmptyString(entry.comment) ?? '',
+      committer: toNonEmptyString(entry.committer),
+      gmtCreate: toNonEmptyString(entry.gmtCreate),
+      gmtModified: toNonEmptyString(entry.gmtModified),
+      statusCode,
+      statusDesc,
+      handlerNames,
+      detailUrl: dmsOrderUrlForPlugin(orderId, pluginType),
+    })
+  }
+  return {
+    items,
+    totalCount: totalCount ?? items.length,
+    pageNumber,
+    pageSize,
   }
 }

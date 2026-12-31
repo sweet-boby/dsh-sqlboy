@@ -32,9 +32,10 @@ test('the database picker offers the connection default and marks the current da
   const d = dictionaryFor('en')
   const html = renderToStaticMarkup(createElement(SearchablePicker, {
     label: d.database, placeholder: d.defaultDatabase, searchLabel: d.searchDatabases, noMatches: d.noMatchingDatabases,
-    items: databases, value: 'app_db', disabled: false, onChange: () => {},
+    items: databases, value: 'app_db', disabled: false, defaultOpen: true, onChange: () => {},
   }))
   assert.match(html, /aria-label="Database: app_db"/)
+  assert.match(html, /<button[^>]*aria-label="Database: app_db"[^>]*aria-expanded="true"/)
   assert.match(html, /role="combobox"[^>]*aria-label="Search databases"/)
   assert.match(html, /role="option" aria-selected="false"[^>]*title="Connection default"/)
   assert.match(html, /role="option" aria-selected="true"[^>]*title="app_db"/)
@@ -62,7 +63,7 @@ test('grouped picker renders category tabs, sticky section headers, and tone bad
   const html = renderToStaticMarkup(createElement(SearchablePicker, {
     label: d.connection, placeholder: d.noConnections, searchLabel: d.searchConnections, noMatches: d.noMatchingConnections,
     allLabel: d.categoryAll, clearSearchLabel: d.clearSearch,
-    items: mixed, value: 'mysql-1', disabled: false, onChange: () => {},
+    items: mixed, value: 'mysql-1', disabled: false, defaultOpen: true, onChange: () => {},
   }))
   assert.match(html, /data-grouped="true"/)
   assert.match(html, /role="tablist"/)
@@ -70,8 +71,8 @@ test('grouped picker renders category tabs, sticky section headers, and tone bad
   assert.match(html, /role="tab"[^>]*>.*Databases.*1/)
   assert.match(html, /role="tab"[^>]*>.*Aliyun SLS.*1/)
   assert.match(html, /class="dsb-db-group-head"/)
-  assert.match(html, /class="dsb-db-badge" data-tone="db">MySQL<\/span>/)
-  assert.match(html, /class="dsb-db-badge" data-tone="sls">cn-beijing<\/span>/)
+  assert.match(html, /dsb-db-badge[^>]*data-tone="info"[^>]*>MySQL<\/span>/)
+  assert.match(html, /dsb-db-badge[^>]*data-tone="sls"[^>]*>cn-beijing<\/span>/)
 })
 
 test('3-way grouped picker supports DMS category, envBadge rendering, and envBadge search', () => {
@@ -87,15 +88,15 @@ test('3-way grouped picker supports DMS category, envBadge rendering, and envBad
   const html = renderToStaticMarkup(createElement(SearchablePicker, {
     label: d.connection, placeholder: d.noConnections, searchLabel: d.searchConnections, noMatches: d.noMatchingConnections,
     allLabel: d.categoryAll, clearSearchLabel: d.clearSearch,
-    items: mixed, value: 'dms:1001:adb_mysql', disabled: false, onChange: () => {},
+    items: mixed, value: 'dms:1001:adb_mysql', disabled: false, defaultOpen: true, onChange: () => {},
   }))
   assert.match(html, /role="tab"[^>]*aria-selected="true"[^>]*>.*All.*3/)
   assert.match(html, /role="tab"[^>]*>.*Databases.*1/)
   assert.match(html, /role="tab"[^>]*>.*Aliyun DMS.*1/)
   assert.match(html, /role="tab"[^>]*>.*Aliyun SLS.*1/)
   assert.match(html, /class="dsb-db-option-badges"/)
-  assert.match(html, /class="dsb-db-env-badge">PROD<\/span>/)
-  assert.match(html, /class="dsb-db-badge" data-tone="dms">ADB<\/span>/)
+  assert.match(html, /dsb-db-env-badge[^>]*data-tone="prod"[^>]*>PROD<\/span>/)
+  assert.match(html, /dsb-db-badge[^>]*data-tone="dms"[^>]*>ADB<\/span>/)
 })
 
 test('extraGroups keeps the DMS tab visible with auth notice and refresh button when zero DMS targets load', () => {
@@ -114,18 +115,18 @@ test('extraGroups keeps the DMS tab visible with auth notice and refresh button 
   const allHtml = renderToStaticMarkup(createElement(SearchablePicker, {
     label: d.connection, placeholder: d.noConnections, searchLabel: d.searchConnections, noMatches: d.noMatchingConnections,
     allLabel: d.categoryAll, clearSearchLabel: d.clearSearch, extraGroups,
-    items: dbOnly, value: 'mysql-1', disabled: false, onChange: () => {},
+    items: dbOnly, value: 'mysql-1', disabled: false, defaultOpen: true, onChange: () => {},
   }))
   assert.match(allHtml, /data-grouped="true"/)
   assert.match(allHtml, /role="tab"[^>]*>.*Databases.*1/)
   assert.match(allHtml, /role="tab"[^>]*>.*Aliyun DMS.*data-warn="true">!</)
   assert.match(allHtml, /class="dsb-picker-notice"[^>]*>.*DMS login expired/)
-  assert.match(allHtml, /class="dsb-action dsb-picker-notice-btn"[^>]*>Refresh connections<\/button>/)
+  assert.match(allHtml, /dsb-picker-notice-btn[^>]*>Refresh connections<\/button>/)
 
   const dmsTabHtml = renderToStaticMarkup(createElement(SearchablePicker, {
     label: d.connection, placeholder: d.noConnections, searchLabel: d.searchConnections, noMatches: d.noMatchingConnections,
     allLabel: d.categoryAll, clearSearchLabel: d.clearSearch, extraGroups, initialGroup: 'dms',
-    items: dbOnly, value: 'mysql-1', disabled: false, onChange: () => {},
+    items: dbOnly, value: 'mysql-1', disabled: false, defaultOpen: true, onChange: () => {},
   }))
   assert.match(dmsTabHtml, /class="dsb-picker-notice"[^>]*>.*DMS login expired/)
   assert.doesNotMatch(dmsTabHtml, /class="dsb-db-empty"/)

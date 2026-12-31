@@ -1,7 +1,22 @@
 import { useState } from 'react'
 import type { CopyFormat, ExportFormat, GridCopy, ResultView, TableTarget } from './grid.js'
-
 import { TableDetails } from './table-details.js'
+import {
+  Button,
+  ChevronDown,
+  Columns3,
+  Copy,
+  Download,
+  DropdownMenu,
+  ICON_STROKE,
+  Info,
+  RotateCcw,
+  SegmentedControl,
+  Select,
+  Spinner,
+  Tooltip,
+  TooltipProvider,
+} from './ui/index.js'
 
 const VIEWS = [['table', 'table'], ['json', 'json'], ['text', 'raw']] as const
 const FORMATS = [['tsv', 'copyTsv'], ['json', 'copyJson'], ['markdown', 'copyMarkdown'], ['values', 'copyInsert']] as const
@@ -38,41 +53,108 @@ export function ResultToolbar({ copy: d, ...p }: Props) {
     ? `${d.columnsPicker} ${String(totalCols - hiddenCols)}/${String(totalCols)}`
     : d.columnsPicker
 
-  return <div className="dsb-head">
-    <div className="dsb-result-summary" role="status">
-      {p.state === 'busy' ? <span className="dsb-spinner" aria-hidden="true" /> : null}
-      <strong>{p.title}</strong>
-      {p.summary === '' ? null : <span>{p.summary}</span>}
-    </div>
-    {p.state === 'ok' ? <div className="dsb-result-actions">
-      <div className="dsb-tabs" role="group" aria-label={d.resultView}>
-        {VIEWS.map(([view, key]) => <button type="button" key={view} data-view={view} aria-pressed={view === p.view}
-          onClick={() => { p.onView(view) }}>{d[key]}</button>)}
+  return (
+    <TooltipProvider>
+      <div className="dsb-head">
+        <div className="dsb-result-summary" role="status">
+          {p.state === 'busy' ? <Spinner /> : null}
+          <strong>{p.title}</strong>
+          {p.summary === '' ? null : <span>{p.summary}</span>}
+        </div>
+        {p.state === 'ok' ? (
+          <div className="dsb-result-actions">
+            <SegmentedControl
+              size="xs"
+              ariaLabel={d.resultView}
+              value={p.view}
+              itemDataAttr="view"
+              className="dsb-tabs"
+              options={VIEWS.map(([view, key]) => ({ value: view, label: d[key] }))}
+              onValueChange={p.onView}
+            />
+            {p.hasCatalog && p.view === 'table' ? (
+              <Tooltip content={d.columnType + ' + ' + d.columnComment}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  active={p.info}
+                  icon={<Info size={13} strokeWidth={ICON_STROKE} aria-hidden="true" />}
+                  onClick={p.onInfo}
+                >
+                  {d.columnInfo}
+                </Button>
+              </Tooltip>
+            ) : null}
+            {p.view === 'table' && totalCols > 0 && p.onOpenColumns !== undefined ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                active={hiddenCols > 0}
+                icon={<Columns3 size={13} strokeWidth={ICON_STROKE} aria-hidden="true" />}
+                onClick={event => { p.onOpenColumns?.(event.currentTarget) }}
+              >
+                {columnsLabel}
+              </Button>
+            ) : null}
+            {p.tableTarget && p.tableTarget.tables.length > 0 ? <TableDetails copy={d} target={p.tableTarget} /> : null}
+            {p.canReset ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<RotateCcw size={12.5} strokeWidth={ICON_STROKE} aria-hidden="true" />}
+                onClick={p.onReset}
+              >
+                {d.resetView}
+              </Button>
+            ) : null}
+            <div className="dsb-copy-group">
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Copy size={12.5} strokeWidth={ICON_STROKE} aria-hidden="true" />}
+                onClick={() => { p.onCopy(format) }}
+              >
+                {d.copy}
+              </Button>
+              <Select
+                size="sm"
+                ariaLabel={d.copyFormat}
+                value={format}
+                className="dsb-copy-format-select"
+                options={FORMATS.map(([id, key]) => ({ value: id, label: d[key] }))}
+                onValueChange={next => {
+                  const choice = FORMATS.find(([id]) => id === next)
+                  if (choice !== undefined) setFormat(choice[0])
+                }}
+              />
+            </div>
+            {p.onExport !== undefined ? (
+              <DropdownMenu
+                ariaLabel={d.exportLabel}
+                align="end"
+                trigger={(
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="dsb-export-trigger"
+                    aria-label={d.exportLabel}
+                    icon={<Download size={12.5} strokeWidth={ICON_STROKE} aria-hidden="true" />}
+                    trailingIcon={<ChevronDown size={12} strokeWidth={ICON_STROKE} aria-hidden="true" />}
+                  >
+                    {d.exportLabel}
+                  </Button>
+                )}
+                items={EXPORTS.map(([id, key]) => ({
+                  id,
+                  label: d[key],
+                  onSelect: () => { p.onExport?.(id) },
+                }))}
+              />
+            ) : null}
+          </div>
+        ) : null}
+        <span className="dsb-copy-feedback" role="status" data-tone={p.copyState === 'failed' ? 'error' : undefined}>{feedback}</span>
       </div>
-      {p.hasCatalog && p.view === 'table' ? <button type="button" className="dsb-action" aria-pressed={p.info}
-        title={d.columnType + ' + ' + d.columnComment} onClick={p.onInfo}>{d.columnInfo}</button> : null}
-      {p.view === 'table' && totalCols > 0 && p.onOpenColumns !== undefined ? <button type="button" className="dsb-action"
-        aria-pressed={hiddenCols > 0} onClick={event => { p.onOpenColumns?.(event.currentTarget) }}>{columnsLabel}</button> : null}
-      {p.tableTarget && p.tableTarget.tables.length > 0 ? <TableDetails copy={d} target={p.tableTarget} /> : null}
-      {p.canReset ? <button type="button" className="dsb-action" onClick={p.onReset}>{d.resetView}</button> : null}
-      <div className="dsb-copy-group">
-        <button type="button" className="dsb-action" onClick={() => { p.onCopy(format) }}>{d.copy}</button>
-        <select className="dsb-select" aria-label={d.copyFormat} value={format} onChange={event => {
-          const choice = FORMATS.find(([id]) => id === event.currentTarget.value)
-          if (choice !== undefined) setFormat(choice[0])
-        }}>
-          {FORMATS.map(([id, key]) => <option key={id} value={id}>{d[key]}</option>)}
-        </select>
-      </div>
-      {p.onExport !== undefined ? <select className="dsb-select dsb-export-select" aria-label={d.exportLabel} value="" onChange={event => {
-        const choice = EXPORTS.find(([id]) => id === event.currentTarget.value)
-        event.currentTarget.value = ''
-        if (choice !== undefined) p.onExport?.(choice[0])
-      }}>
-        <option value="" disabled>{d.exportLabel}</option>
-        {EXPORTS.map(([id, key]) => <option key={id} value={id}>{d[key]}</option>)}
-      </select> : null}
-    </div> : null}
-    <span className="dsb-copy-feedback" role="status" data-tone={p.copyState === 'failed' ? 'error' : undefined}>{feedback}</span>
-  </div>
+    </TooltipProvider>
+  )
 }

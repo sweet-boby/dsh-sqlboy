@@ -1,4 +1,19 @@
 import { useId, useRef, useState } from 'react'
+import {
+  Badge,
+  Button,
+  Check,
+  ChevronDown,
+  Database,
+  ICON_STROKE,
+  Popover,
+  ScrollText,
+  SearchInput,
+  SegmentedControl,
+  ShieldCheck,
+  TooltipProvider,
+  type SegmentedOption,
+} from './ui/index.js'
 
 /** Visual tone applied to a picker option category. */
 export type PickerTone = 'db' | 'dms' | 'sls'
@@ -35,6 +50,7 @@ interface Props {
   readonly clearSearchLabel?: string
   readonly extraGroups?: readonly PickerExtraGroup[]
   readonly initialGroup?: string
+  readonly defaultOpen?: boolean
   readonly items: readonly PickerOption[]
   readonly value: string
   readonly disabled: boolean
@@ -154,34 +170,13 @@ function buildSections(options: readonly PickerOption[]): readonly OptionSection
 }
 
 function CategoryIcon({ tone }: { readonly tone?: PickerTone | undefined }) {
-  if (tone === 'dms') {
-    return (
-      <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round">
-        <path d="M8 1.9 13 4v4.1c0 3.1-2.1 5.2-5 6.1-2.9-.9-5-3-5-6.1V4l5-2.1z" />
-        <path d="M5.8 8.2 7.3 9.7 10.4 6.6" strokeLinecap="round" />
-      </svg>
-    )
-  }
-  if (tone === 'sls') {
-    return (
-      <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-        <path d="M2.5 4.2h11M2.5 8h7.5M2.5 11.8h9.5" />
-      </svg>
-    )
-  }
-  if (tone === 'db') {
-    return (
-      <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.35">
-        <ellipse cx="8" cy="3.8" rx="5" ry="2" />
-        <path d="M3 3.8v8.4c0 1.1 2.24 2 5 2s5-.9 5-2V3.8" />
-        <path d="M3 8c0 1.1 2.24 2 5 2s5-.9 5-2" />
-      </svg>
-    )
-  }
+  if (tone === 'dms') return <ShieldCheck size={12} strokeWidth={ICON_STROKE} aria-hidden="true" />
+  if (tone === 'sls') return <ScrollText size={12} strokeWidth={ICON_STROKE} aria-hidden="true" />
+  if (tone === 'db') return <Database size={12} strokeWidth={ICON_STROKE} aria-hidden="true" />
   return null
 }
 
-/** Compact target control with optional category tabs, sticky groups, and keyboard navigation. */
+/** Compact target control backed by Radix Popover with category tabs, sticky groups, and keyboard navigation. */
 export function SearchablePicker({
   label,
   placeholder,
@@ -191,16 +186,17 @@ export function SearchablePicker({
   clearSearchLabel,
   extraGroups,
   initialGroup,
+  defaultOpen = false,
   items,
   value,
   disabled,
   onChange,
 }: Props) {
   const id = useId()
-  const panel = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(defaultOpen)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState<number | null>(null)
   const [activeGroup, setActiveGroup] = useState(initialGroup ?? 'all')
@@ -219,26 +215,22 @@ export function SearchablePicker({
       ? groups.filter(g => g.notice !== undefined && g.count === 0)
       : []
 
-  const renderGroupNotice = (group: GroupMeta) => (
-    <div key={'notice-' + group.id} className="dsb-picker-notice" role="status" data-tone={group.tone}>
-      <span className="dsb-picker-notice-text">{group.notice}</span>
-      {group.onAction !== undefined && group.actionLabel !== undefined ? (
-        <button type="button" className="dsb-action dsb-picker-notice-btn"
-          onMouseDown={event => { event.preventDefault() }}
-          onClick={() => { group.onAction?.() }}>
-          {group.actionLabel}
-        </button>
-      ) : null}
-    </div>
-  )
-
   const optionId = (index: number) => id + '-option-' + String(index)
   const selected = items.find(item => item.value === value)
   const triggerLabel = selected?.label ?? placeholder
   const triggerTitle = selected === undefined ? placeholder : fullLabel(selected)
 
+  const handleOpenChange = (nextOpen: boolean): void => {
+    setOpen(nextOpen)
+    if (!nextOpen) {
+      setQuery('')
+      setActive(null)
+      setActiveGroup(initialGroup ?? 'all')
+    }
+  }
+
   const choose = (name: string): void => {
-    panel.current?.hidePopover()
+    handleOpenChange(false)
     trigger.current?.focus({ preventScroll: true })
     if (name !== value) onChange(name)
   }
@@ -250,154 +242,217 @@ export function SearchablePicker({
     input.current?.focus({ preventScroll: true })
   }
 
-  const renderOption = (item: PickerOption, index: number) => (
-    <div key={item.value} id={optionId(index)} role="option" aria-selected={item.value === value}
-      data-active={index === active} className="dsb-db-option" title={fullLabel(item)}
-      onMouseDown={event => { event.preventDefault() }} onClick={() => { choose(item.value) }}>
-      <span className="dsb-db-option-check" aria-hidden="true">{item.value === value ? '✓' : ''}</span>
-      <div className="dsb-db-option-body">
-        <div className="dsb-db-option-head">
-          <span className="dsb-db-option-label">{item.label}</span>
-          {(item.envBadge !== undefined && item.envBadge.length > 0) || (item.badge !== undefined && item.badge.length > 0) ? (
-            <span className="dsb-db-option-badges">
-              {item.envBadge !== undefined && item.envBadge.length > 0
-                ? <span className="dsb-db-env-badge">{item.envBadge}</span>
-                : null}
-              {item.badge !== undefined && item.badge.length > 0
-                ? <span className="dsb-db-badge" data-tone={item.tone}>{item.badge}</span>
-                : null}
-            </span>
-          ) : null}
-        </div>
-        {item.detail === undefined ? null : (
-          <small className="dsb-db-option-detail" data-mono={item.tone === 'db' ? 'true' : undefined}>
-            {item.detail}
-          </small>
-        )}
-      </div>
+  const renderGroupNotice = (group: GroupMeta) => (
+    <div key={'notice-' + group.id} className="dsb-picker-notice" role="status" data-tone={group.tone}>
+      <span className="dsb-picker-notice-text">{group.notice}</span>
+      {group.onAction !== undefined && group.actionLabel !== undefined ? (
+        <Button
+          variant="secondary"
+          size="xs"
+          className="dsb-picker-notice-btn"
+          onMouseDown={event => { event.preventDefault() }}
+          onClick={() => { group.onAction?.() }}
+        >
+          {group.actionLabel}
+        </Button>
+      ) : null}
     </div>
   )
 
-  return <div className="dsb-db-picker">
-    <button ref={trigger} type="button" className="dsb-select dsb-db-trigger" popoverTarget={id} aria-haspopup="dialog"
-      aria-label={label + ': ' + triggerLabel} title={triggerTitle} disabled={disabled}>
+  const renderOption = (item: PickerOption, index: number) => {
+    const isSelected = item.value === value
+    return (
+      <div
+        key={item.value}
+        id={optionId(index)}
+        role="option"
+        aria-selected={isSelected}
+        data-active={index === active}
+        className="dsb-db-option"
+        title={fullLabel(item)}
+        onMouseDown={event => { event.preventDefault() }}
+        onClick={() => { choose(item.value) }}
+      >
+        <span className="dsb-db-option-check" aria-hidden="true">
+          {isSelected ? <Check size={12} strokeWidth={2.4} /> : null}
+        </span>
+        <div className="dsb-db-option-body">
+          <div className="dsb-db-option-head">
+            <span className="dsb-db-option-label">{item.label}</span>
+            {(item.envBadge !== undefined && item.envBadge.length > 0) || (item.badge !== undefined && item.badge.length > 0) ? (
+              <span className="dsb-db-option-badges">
+                {item.envBadge !== undefined && item.envBadge.length > 0 ? (
+                  <Badge tone="prod" size="xs" className="dsb-db-env-badge">{item.envBadge}</Badge>
+                ) : null}
+                {item.badge !== undefined && item.badge.length > 0 ? (
+                  <Badge
+                    tone={item.tone === 'dms' ? 'dms' : item.tone === 'sls' ? 'sls' : item.tone === 'db' ? 'info' : 'neutral'}
+                    size="xs"
+                    className="dsb-db-badge"
+                  >
+                    {item.badge}
+                  </Badge>
+                ) : null}
+              </span>
+            ) : null}
+          </div>
+          {item.detail === undefined ? null : (
+            <small className="dsb-db-option-detail" data-mono={item.tone === 'db' ? 'true' : undefined}>
+              {item.detail}
+            </small>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  const tabOptions: readonly SegmentedOption<string>[] = [
+    { value: 'all', label: allLabel ?? 'All', count: totalGroupedCount },
+    ...groups.map(group => ({
+      value: group.id,
+      label: group.label,
+      ...(group.tone === undefined ? {} : {
+        tone: group.tone,
+        icon: (
+          <span className="dsb-picker-tone-icon" data-tone={group.tone}>
+            <CategoryIcon tone={group.tone} />
+          </span>
+        ),
+      }),
+      count: group.notice !== undefined && group.count === 0 ? '!' : group.count,
+      warn: group.notice !== undefined && group.count === 0,
+    })),
+  ]
+
+  const triggerButton = (
+    <button
+      ref={trigger}
+      type="button"
+      className="dsb-ui-select-trigger dsb-db-trigger"
+      data-size="sm"
+      aria-haspopup="dialog"
+      aria-label={label + ': ' + triggerLabel}
+      disabled={disabled}
+    >
       {selected?.tone !== undefined ? (
         <span className="dsb-picker-tone-icon" data-tone={selected.tone}>
           <CategoryIcon tone={selected.tone} />
         </span>
       ) : null}
-      <span>{triggerLabel}</span>
-      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" fill="none" stroke="currentColor" strokeLinecap="round" /></svg>
+      <span className="dsb-db-trigger-label">{triggerLabel}</span>
+      <ChevronDown size={12.5} strokeWidth={ICON_STROKE} className="dsb-ui-select-icon" aria-hidden="true" />
     </button>
-    {disabled ? null : <div ref={panel} id={id} popover="auto" role="dialog" aria-label={label}
-      className="dsb-db-panel" data-grouped={hasGroups ? 'true' : undefined}
-      onToggle={event => {
-        if (event.newState === 'open') input.current?.focus({ preventScroll: true })
-        else { setQuery(''); setActive(null); setActiveGroup('all') }
-      }}
-      onKeyDown={event => {
-        // The outer toolbar's run shortcut must never execute SQL from the picker.
-        event.stopPropagation()
-        if (event.nativeEvent.isComposing) return
-        if (event.key === 'Escape') {
+  )
+
+  return (
+    <TooltipProvider>
+      <div className="dsb-db-picker">
+        <Popover
+          open={disabled ? false : open}
+        onOpenChange={next => { if (!disabled) handleOpenChange(next) }}
+        ariaLabel={label}
+        grouped={hasGroups}
+        contentClassName="dsb-db-panel"
+        onOpenAutoFocus={event => {
           event.preventDefault()
-          panel.current?.hidePopover()
-          trigger.current?.focus({ preventScroll: true })
-          return
-        }
-        if (event.key === 'Tab') {
-          panel.current?.hidePopover()
-          trigger.current?.focus({ preventScroll: true })
-          return
-        }
-        if (event.key === 'Enter') {
+          input.current?.focus({ preventScroll: true })
+        }}
+        onContentKeyDown={event => {
+          // The outer toolbar's run shortcut must never execute SQL from the picker.
+          event.stopPropagation()
+          if (event.nativeEvent.isComposing) return
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            handleOpenChange(false)
+            trigger.current?.focus({ preventScroll: true })
+            return
+          }
+          if (event.key === 'Tab') {
+            handleOpenChange(false)
+            trigger.current?.focus({ preventScroll: true })
+            return
+          }
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            if (event.metaKey || event.ctrlKey) return
+            const item = active === null ? undefined : options[active]
+            if (item !== undefined) choose(item.value)
+            return
+          }
+          if (options.length === 0 || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return
           event.preventDefault()
-          if (event.metaKey || event.ctrlKey) return
-          const item = active === null ? undefined : options[active]
-          if (item !== undefined) choose(item.value)
-          return
-        }
-        if (options.length === 0 || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return
-        event.preventDefault()
-        const next = active === null ? (event.key === 'ArrowDown' ? 0 : options.length - 1)
-          : Math.max(0, Math.min(options.length - 1, active + (event.key === 'ArrowDown' ? 1 : -1)))
-        setActive(next)
-        const container = list.current
-        if (container === null) return
-        const row = container.querySelectorAll<HTMLElement>('[role="option"]')[next]
-        if (row === undefined) return
-        const bounds = container.getBoundingClientRect()
-        const item = row.getBoundingClientRect()
-        if (item.top < bounds.top) container.scrollTop -= bounds.top - item.top
-        else if (item.bottom > bounds.bottom) container.scrollTop += item.bottom - bounds.bottom
-      }}>
-      <div className="dsb-db-search-wrap">
-        <svg className="dsb-db-search-icon" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
-          <circle cx="7" cy="7" r="4.5" />
-          <path d="m10.5 10.5 3 3" />
-        </svg>
-        <input ref={input} className="dsb-db-search" type="text" role="combobox" aria-expanded="true" aria-autocomplete="list"
-          aria-controls={id + '-list'} aria-activedescendant={active !== null && options[active] !== undefined ? optionId(active) : undefined}
-          aria-label={searchLabel} placeholder={searchLabel} autoComplete="off" spellCheck={false} value={query}
-          onChange={event => {
-            const search = event.currentTarget.value
+          const next = active === null ? (event.key === 'ArrowDown' ? 0 : options.length - 1)
+            : Math.max(0, Math.min(options.length - 1, active + (event.key === 'ArrowDown' ? 1 : -1)))
+          setActive(next)
+          const container = list.current
+          if (container === null) return
+          const row = container.querySelectorAll<HTMLElement>('[role="option"]')[next]
+          if (row === undefined) return
+          const bounds = container.getBoundingClientRect()
+          const item = row.getBoundingClientRect()
+          if (item.top < bounds.top) container.scrollTop -= bounds.top - item.top
+          else if (item.bottom > bounds.bottom) container.scrollTop += item.bottom - bounds.bottom
+        }}
+        trigger={triggerButton}
+        {...(disabled ? {} : { triggerTooltip: triggerTitle })}
+      >
+        <SearchInput
+          ref={input}
+          role="combobox"
+          aria-expanded={open}
+          aria-autocomplete="list"
+          aria-controls={id + '-list'}
+          aria-activedescendant={active !== null && options[active] !== undefined ? optionId(active) : undefined}
+          aria-label={searchLabel}
+          placeholder={searchLabel}
+          clearLabel={clearSearchLabel ?? 'Clear'}
+          value={query}
+          className="dsb-db-search-box"
+          onValueChange={search => {
             setQuery(search)
             setActive(search.trim() === '' ? null : 0)
             if (list.current !== null) list.current.scrollTop = 0
-          }} />
-        {query.length > 0 ? (
-          <button type="button" className="dsb-db-search-clear" aria-label={clearSearchLabel ?? 'Clear'}
-            onMouseDown={event => { event.preventDefault() }}
-            onClick={() => {
-              setQuery('')
-              setActive(null)
-              if (list.current !== null) list.current.scrollTop = 0
-              input.current?.focus({ preventScroll: true })
-            }}>×</button>
+          }}
+          onClear={() => {
+            setActive(null)
+            if (list.current !== null) list.current.scrollTop = 0
+            input.current?.focus({ preventScroll: true })
+          }}
+        />
+        {hasGroups ? (
+          <SegmentedControl
+            mode="tabs"
+            size="sm"
+            fullWidth
+            ariaLabel={label}
+            value={currentGroup}
+            options={tabOptions}
+            className="dsb-picker-tabs"
+            onValueChange={switchGroup}
+          />
         ) : null}
-      </div>
-      {hasGroups ? (
-        <div className="dsb-picker-tabs" role="tablist" aria-label={label}>
-          <button type="button" role="tab" className="dsb-picker-tab" aria-selected={currentGroup === 'all'}
-            onMouseDown={event => { event.preventDefault() }}
-            onClick={() => { switchGroup('all') }}>
-            <span>{allLabel ?? 'All'}</span>
-            <span className="dsb-picker-tab-count">{totalGroupedCount}</span>
-          </button>
-          {groups.map(group => (
-            <button key={group.id} type="button" role="tab" className="dsb-picker-tab"
-              aria-selected={currentGroup === group.id} data-tone={group.tone}
-              onMouseDown={event => { event.preventDefault() }}
-              onClick={() => { switchGroup(group.id) }}>
-              <span className="dsb-picker-tone-icon" data-tone={group.tone}>
-                <CategoryIcon tone={group.tone} />
-              </span>
-              <span>{group.label}</span>
-              <span className="dsb-picker-tab-count" data-warn={group.notice !== undefined && group.count === 0 ? 'true' : undefined}>
-                {group.notice !== undefined && group.count === 0 ? '!' : group.count}
-              </span>
-            </button>
-          ))}
-        </div>
-      ) : null}
-      <div ref={list} id={id + '-list'} role="listbox" aria-label={label} className="dsb-db-list">
-        {sections !== null
-          ? sections.map(section => (
-            <div key={section.id} className="dsb-db-group" role="presentation">
-              <div className="dsb-db-group-head" role="presentation" data-tone={section.tone}>
-                <span className="dsb-picker-tone-icon" data-tone={section.tone}>
-                  <CategoryIcon tone={section.tone} />
-                </span>
-                <span>{section.label}</span>
-                <span className="dsb-db-group-count">{section.items.length}</span>
+        <div ref={list} id={id + '-list'} role="listbox" aria-label={label} className="dsb-db-list">
+          {sections !== null
+            ? sections.map(section => (
+              <div key={section.id} className="dsb-db-group" role="presentation">
+                <div className="dsb-db-group-head" role="presentation" data-tone={section.tone}>
+                  <span className="dsb-picker-tone-icon" data-tone={section.tone}>
+                    <CategoryIcon tone={section.tone} />
+                  </span>
+                  <span>{section.label}</span>
+                  <span className="dsb-db-group-count">{section.items.length}</span>
+                </div>
+                {section.items.map(({ option, index }) => renderOption(option, index))}
               </div>
-              {section.items.map(({ option, index }) => renderOption(option, index))}
-            </div>
-          ))
-          : options.map((item, index) => renderOption(item, index))}
+            ))
+            : options.map((item, index) => renderOption(item, index))}
+        </div>
+        {noticeGroups.map(group => renderGroupNotice(group))}
+        {options.length === 0 && noticeGroups.length === 0 ? (
+          <div className="dsb-db-empty" role="status">{noMatches}</div>
+        ) : null}
+      </Popover>
       </div>
-      {noticeGroups.map(group => renderGroupNotice(group))}
-      {options.length === 0 && noticeGroups.length === 0 ? <div className="dsb-db-empty" role="status">{noMatches}</div> : null}
-    </div>}
-  </div>
+    </TooltipProvider>
+  )
 }

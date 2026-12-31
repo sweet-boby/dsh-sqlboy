@@ -12,10 +12,11 @@
  * @module dsh-sqlboy/client/grid
  */
 
-import { createElement } from 'react'
+import { createElement, Fragment } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import { formatCellJson, highlightCellJson } from './cell-json.js'
+import { buildRecordFields, RecordDialog } from './record-dialog.js'
 import { ResultToolbar } from './result-view.js'
 import { fitColumnWidth, isNumericType, looksNumeric } from '../domain/column-fit.js'
 import type { ColumnMeta } from '../domain/column-meta.js'
@@ -163,7 +164,6 @@ export class ResultPanel {
   private readonly statsBar: HTMLElement
   private readonly head: Root
   private readonly notice: HTMLElement
-  private readonly recordDialog: HTMLDialogElement
   private state: 'idle' | 'busy' | 'ok' | 'error' | 'cancelled' = 'idle'
   private copyState: 'idle' | 'copied' | 'failed' = 'idle'
   private copyTimer: number | null = null
@@ -184,8 +184,8 @@ export class ResultPanel {
   private currentRows: readonly (readonly ResultCell[])[] = []
   private currentVisibleCols: readonly number[] = []
   private virtualScrollCleanup: (() => void) | null = null
+  private recordDialogOpen = false
   private recordRowIndex = 0
-  private recordFieldFilter = ''
 
   /**
    * @param copy - active dictionary.
@@ -239,10 +239,7 @@ export class ResultPanel {
     this.notice.className = 'dsb-notice'
     this.notice.hidden = true
 
-    this.recordDialog = document.createElement('dialog')
-    this.recordDialog.className = 'dsb-table-dialog dsb-record-dialog'
-
-    this.element.append(controls, this.filterBar, this.body, this.statsBar, this.notice, this.recordDialog)
+    this.element.append(controls, this.filterBar, this.body, this.statsBar, this.notice)
     this.element.addEventListener('keydown', this.onKeyDown)
     window.addEventListener('pointerup', this.onPointerUp)
   }
@@ -350,6 +347,7 @@ export class ResultPanel {
     this.clearColumnMeta()
     this.setState(state)
     this.popover.close()
+    this.recordDialogOpen = false
     this.filterBar.hidden = true
     this.statsBar.hidden = true
     this.body.replaceChildren()
@@ -376,6 +374,7 @@ export class ResultPanel {
     this.clearVirtualScroll()
     this.clearColumnMeta()
     this.popover.close()
+    this.recordDialogOpen = false
     this.filterBar.hidden = true
     this.statsBar.hidden = true
     this.body.replaceChildren()
@@ -429,35 +428,71 @@ export class ResultPanel {
       result.affectedRows === null ? null : String(result.affectedRows) + ' ' + d.affected,
       d.elapsed + ' ' + String(result.elapsedMs) + ' ms',
     ].filter(part => part !== null).join(' · ')
-    this.head.render(createElement(ResultToolbar, {
-      copy: d, state: this.state, title, summary, view: this.viewName, info: this.infoLines,
-      tableTarget: this.tableTarget,
-      hasCatalog: this.catalog.length > 0,
-      canReset: this.view.isActive,
-      copyState: this.copyState,
-      totalColumns: result?.columns.length ?? 0,
-      hiddenColumns: this.view.current.hidden.length,
-      onView: view => {
-        if (this.state !== 'ok' || this.viewName === view) return
-        this.viewName = view
-        this.renderBody()
-        this.body.scrollTo(0, 0)
-      },
-      onInfo: () => {
-        this.infoLines = !this.infoLines
-        this.widths.clear()
-        this.renderBody()
-      },
-      onReset: () => {
-        this.view.reset()
-        this.quickSearchInput.value = ''
-        this.widths.clear()
-        this.renderBody()
-      },
-      onCopy: format => { void this.copyCurrent(format) },
-      onOpenColumns: anchor => { this.openColumnsPicker(anchor) },
-      onExport: format => { this.exportCurrent(format) },
-    }))
+    this.head.render(createElement(Fragment, null,
+      createElement(ResultToolbar, {
+        copy: d, state: this.state, title, summary, view: this.viewName, info: this.infoLines,
+        tableTarget: this.tableTarget,
+        hasCatalog: this.catalog.length > 0,
+        canReset: this.view.isActive,
+        copyState: this.copyState,
+        totalColumns: result?.columns.length ?? 0,
+        hiddenColumns: this.view.current.hidden.length,
+        onView: view => {
+          if (this.state !== 'ok' || this.viewName === view) return
+          this.viewName = view
+          this.renderBody()
+          this.body.scrollTo(0, 0)
+        },
+        onInfo: () => {
+          this.infoLines = !this.infoLines
+          this.widths.clear()
+          this.renderBody()
+        },
+        onReset: () => {
+          this.view.reset()
+          this.quickSearchInput.value = ''
+          this.widths.clear()
+          this.renderBody()
+        },
+        onCopy: format => { void this.copyCurrent(format) },
+        onOpenColumns: anchor => { this.openColumnsPicker(anchor) },
+        onExport: format => { this.exportCurrent(format) },
+      }),
+      this.recordDialogOpen && result !== null && this.currentRows.length > 0
+        ? createElement(RecordDialog, {
+          open: true,
+          copy: d,
+          rowIndex: this.recordRowIndex,
+          totalRows: this.currentRows.length,
+          fields: buildRecordFields(
+            result.columns,
+            this.currentVisibleCols,
+            this.currentRows[this.recordRowIndex] ?? [],
+            colName => this.metaFor(colName),
+            (origIndex, text) => this.cellDisplay(origIndex, text),
+          ),
+          onPrev: () => {
+            this.recordRowIndex = Math.max(0, this.recordRowIndex - 1)
+            this.renderHead()
+          },
+          onNext: () => {
+            this.recordRowIndex = Math.min(this.currentRows.length - 1, this.recordRowIndex + 1)
+            this.renderHead()
+          },
+          onCopyRow: () => {
+            const cols = this.currentVisibleCols
+            const row = this.currentRows[this.recordRowIndex] ?? []
+            const colNames = cols.map(index => result.columns[index] ?? 'column_' + String(index + 1))
+            void this.copyTextValue(formatRowJson(colNames, row))
+          },
+          onCopyValue: val => { void this.copyTextValue(val) },
+          onClose: () => {
+            this.recordDialogOpen = false
+            this.renderHead()
+          },
+        })
+        : null,
+    ))
   }
 
   /** Update the persistent filter bar chips, Filter Builder button, logic toggle, and server pushdown actions. */
@@ -733,7 +768,7 @@ export class ResultPanel {
       },
       onCancel: () => { this.popover.close() },
     })
-    this.popover.open(handle.element, anchor, { className: 'dsb-pop-fb' })
+    this.popover.open(handle.element, anchor, { className: 'dsb-pop-fb', onClose: () => { handle.dispose() } })
     handle.focusFirst()
   }
 
@@ -1378,139 +1413,8 @@ export class ResultPanel {
     const result = this.result
     if (result === null || this.currentRows.length === 0) return
     this.recordRowIndex = Math.min(Math.max(0, rowIndex), this.currentRows.length - 1)
-    this.recordFieldFilter = ''
-    this.renderRecordDialog(result)
-    if (!this.recordDialog.open && typeof this.recordDialog.showModal === 'function') {
-      this.recordDialog.showModal()
-    }
-  }
-
-  /** Render contents of the Vertical Record View dialog. */
-  private renderRecordDialog(result: ResultSet): void {
-    const d = this.copy.dictionary
-    const total = this.currentRows.length
-    const row = this.currentRows[this.recordRowIndex] ?? []
-    const cols = this.currentVisibleCols
-
-    const head = document.createElement('header')
-    head.className = 'dsb-table-dialog-head'
-    const title = document.createElement('strong')
-    title.textContent = `${d.recordView} · ${fill(d.rowOfTotal, { current: String(this.recordRowIndex + 1), total: String(total) })}`
-
-    const nav = document.createElement('div')
-    nav.className = 'dsb-detail-actions'
-    const prevBtn = document.createElement('button')
-    prevBtn.type = 'button'
-    prevBtn.className = 'dsb-action'
-    prevBtn.textContent = d.prevRow
-    prevBtn.disabled = this.recordRowIndex <= 0
-    prevBtn.addEventListener('click', () => {
-      this.recordRowIndex = Math.max(0, this.recordRowIndex - 1)
-      this.renderRecordDialog(result)
-    })
-    const nextBtn = document.createElement('button')
-    nextBtn.type = 'button'
-    nextBtn.className = 'dsb-action'
-    nextBtn.textContent = d.nextRow
-    nextBtn.disabled = this.recordRowIndex >= total - 1
-    nextBtn.addEventListener('click', () => {
-      this.recordRowIndex = Math.min(total - 1, this.recordRowIndex + 1)
-      this.renderRecordDialog(result)
-    })
-    const copyRowBtn = document.createElement('button')
-    copyRowBtn.type = 'button'
-    copyRowBtn.className = 'dsb-action'
-    copyRowBtn.textContent = d.copyRowJson
-    copyRowBtn.addEventListener('click', () => {
-      const colNames = cols.map(index => result.columns[index] ?? 'column_' + String(index + 1))
-      void this.copyTextValue(formatRowJson(colNames, row))
-    })
-    const closeBtn = document.createElement('button')
-    closeBtn.type = 'button'
-    closeBtn.className = 'dsb-action'
-    closeBtn.textContent = d.close
-    closeBtn.addEventListener('click', () => { this.recordDialog.close() })
-    nav.append(prevBtn, nextBtn, copyRowBtn, closeBtn)
-    head.append(title, nav)
-
-    const bar = document.createElement('div')
-    bar.className = 'dsb-table-dialog-bar'
-    const search = document.createElement('input')
-    search.type = 'search'
-    search.className = 'dsb-input'
-    search.placeholder = d.searchFields
-    search.value = this.recordFieldFilter
-    search.setAttribute('aria-label', d.searchFields)
-    bar.append(search)
-
-    const body = document.createElement('div')
-    body.className = 'dsb-table-dialog-body'
-
-    const renderTable = (): void => {
-      const needle = this.recordFieldFilter.trim().toLowerCase()
-      const table = document.createElement('table')
-      const thead = document.createElement('thead')
-      const trHead = document.createElement('tr')
-      for (const label of [d.columnName, d.columnType, d.cellDetail, '']) {
-        const th = document.createElement('th')
-        th.scope = 'col'
-        th.textContent = label
-        trHead.append(th)
-      }
-      thead.append(trHead)
-      const tbody = document.createElement('tbody')
-
-      cols.forEach((origIndex, pos) => {
-        const colName = result.columns[origIndex] ?? 'column_' + String(origIndex + 1)
-        const meta = this.metaFor(colName)
-        const cell = row[pos]
-        const isNull = cell === undefined || cell.isNull
-        const text = isNull ? 'NULL' : this.cellDisplay(origIndex, cell.text)
-        if (needle.length > 0
-          && !colName.toLowerCase().includes(needle)
-          && !(meta?.comment ?? '').toLowerCase().includes(needle)
-          && !text.toLowerCase().includes(needle)) {
-          return
-        }
-        const tr = document.createElement('tr')
-        const tdName = document.createElement('td')
-        const code = document.createElement('code')
-        code.textContent = colName
-        tdName.append(code)
-        if (meta?.comment) {
-          const small = document.createElement('div')
-          small.className = 'dsb-th-comment'
-          small.textContent = meta.comment
-          tdName.append(small)
-        }
-        const tdType = document.createElement('td')
-        tdType.textContent = meta?.type ?? '—'
-        const tdVal = document.createElement('td')
-        tdVal.className = isNull ? 'dsb-null' : 'dsb-record-val'
-        const formatted = isNull ? null : formatCellJson(cell.text, meta?.type)
-        if (formatted !== null) tdVal.append(highlightCellJson(formatted, tdVal.ownerDocument))
-        else tdVal.textContent = text
-        const tdAct = document.createElement('td')
-        const copyBtn = document.createElement('button')
-        copyBtn.type = 'button'
-        copyBtn.className = 'dsb-action dsb-copy-mini'
-        copyBtn.textContent = d.copy
-        copyBtn.addEventListener('click', () => { void this.copyTextValue(isNull ? 'NULL' : cell.text) })
-        tdAct.append(copyBtn)
-        tr.append(tdName, tdType, tdVal, tdAct)
-        tbody.append(tr)
-      })
-      table.append(thead, tbody)
-      body.replaceChildren(table)
-    }
-
-    search.addEventListener('input', () => {
-      this.recordFieldFilter = search.value
-      renderTable()
-    })
-    renderTable()
-
-    this.recordDialog.replaceChildren(head, bar, body)
+    this.recordDialogOpen = true
+    this.renderHead()
   }
 
   /** Column indexes the reader has not hidden, pinned columns first. */

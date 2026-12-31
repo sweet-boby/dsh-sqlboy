@@ -26,22 +26,23 @@ import type { DescribeSchema } from '../../application/describe-schema.js'
 import type { ExecuteSql } from '../../application/execute-sql.js'
 import type { ListTargets } from '../../application/list-targets.js'
 import type {
-  DmsCreateOrderInput, DmsOrderMetadata, DmsOrderSubmitConfirmInfo, DmsOrderSummary, DmsOrderUser,
+  DmsCreateOrderInput, DmsOrderListPage, DmsOrderMetadata, DmsOrderStatusFilter,
+  DmsOrderSubmitConfirmInfo, DmsOrderSummary, DmsOrderUser,
 } from '../../domain/dms-order.js'
 import {
   COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH,
   DMS_ORDER_CLOSE_PATH, DMS_ORDER_CONFIRM_INFO_PATH, DMS_ORDER_CREATE_PATH, DMS_ORDER_DETAIL_PATH,
-  DMS_ORDER_META_PATH, DMS_ORDER_MODIFY_ROWS_PATH, DMS_ORDER_MODIFY_SQL_PATH, DMS_ORDER_SUBMIT_PATH,
-  DMS_ORDER_USERS_PATH, EXECUTE_PATH, HEALTH_PATH, OPEN_IN_DBX_PATH, OPEN_TABLE_IN_DBX_PATH,
-  SCHEMA_PATH, TABLE_DETAILS_PATH, TOKEN_HEADER,
+  DMS_ORDER_LIST_PATH, DMS_ORDER_META_PATH, DMS_ORDER_MODIFY_ROWS_PATH, DMS_ORDER_MODIFY_SQL_PATH,
+  DMS_ORDER_SUBMIT_PATH, DMS_ORDER_USERS_PATH, EXECUTE_PATH, HEALTH_PATH, OPEN_IN_DBX_PATH,
+  OPEN_TABLE_IN_DBX_PATH, SCHEMA_PATH, TABLE_DETAILS_PATH, TOKEN_HEADER,
 } from '../../wire.js'
 import type {
   ActionPayload, ColumnsPayload, ColumnsRequestBody, ConnectionsPayload, DatabasesPayload,
   DmsOrderActionPayload, DmsOrderCloseRequest, DmsOrderConfirmInfoPayload, DmsOrderCreatePayload,
-  DmsOrderCreateRequest, DmsOrderDetailPayload, DmsOrderIdRequest, DmsOrderMetaPayload,
-  DmsOrderModifyRowsRequest, DmsOrderModifySqlRequest, DmsOrderUsersPayload, ExecutePayload,
-  ExecuteRequestBody, HealthPayload, OpenInDbxRequest, RunnerConfig, SchemaPayload, SchemaRequestBody,
-  TableDetailsPart, TableDetailsPayload,
+  DmsOrderCreateRequest, DmsOrderDetailPayload, DmsOrderIdRequest, DmsOrderListPayload,
+  DmsOrderMetaPayload, DmsOrderModifyRowsRequest, DmsOrderModifySqlRequest, DmsOrderUsersPayload,
+  ExecutePayload, ExecuteRequestBody, HealthPayload, OpenInDbxRequest, RunnerConfig, SchemaPayload,
+  SchemaRequestBody, TableDetailsPart, TableDetailsPayload,
 } from '../../wire.js'
 
 /** Largest request body this route accepts, in bytes. */
@@ -78,6 +79,14 @@ export interface DmsOrderPort {
   getSubmitConfirmInfo(orderId: number, signal: AbortSignal): Promise<DmsOrderSubmitConfirmInfo>
   submitOrderApproval(orderId: number, signal: AbortSignal): Promise<void>
   closeOrder(orderId: number, message: string, signal: AbortSignal): Promise<void>
+  listMyOrders(
+    options: {
+      readonly pageNumber?: number | undefined
+      readonly pageSize?: number | undefined
+      readonly orderStatus?: DmsOrderStatusFilter | undefined
+    },
+    signal: AbortSignal,
+  ): Promise<DmsOrderListPage>
 }
 
 /** Everything the routes need to answer. */
@@ -503,6 +512,59 @@ export function registerRoutes(deps: RouteDeps): () => void {
         try {
           await orders.closeOrder(body.orderId, body.message, signal)
           const payload: DmsOrderActionPayload = { ok: true }
+          writeJson(res, 200, payload)
+        } catch (error) {
+          writeFailure(res, 502, toRouteFailure(error))
+        }
+      })
+    } }),
+    deps.server.register({ kind: 'exact', path: DMS_ORDER_LIST_PATH, handler: (req, res) => {
+      if (!allowMethod(req, res, ['GET'])) return
+      if (!authorized(req, deps.config.token)) return deny(res)
+      void withCancellation(res, async signal => {
+        const orders = requireDmsOrders(deps, res)
+        if (orders === null) return
+        let options: {
+          readonly pageNumber: number
+          readonly pageSize: number
+          readonly orderStatus: DmsOrderStatusFilter
+          readonly pluginType: string
+          readonly searchContent?: string
+        }
+        try {
+          const url = new URL(req.url ?? '/', 'http://localhost')
+          const rawPage = url.searchParams.get('pageNumber')
+          const pageNumber = rawPage === null || rawPage.trim().length === 0 ? 1 : Number(rawPage)
+          if (!Number.isInteger(pageNumber) || pageNumber <= 0) throw new Error('pageNumber must be a positive integer')
+          const rawSize = url.searchParams.get('pageSize')
+          const pageSize = rawSize === null || rawSize.trim().length === 0 ? 20 : Number(rawSize)
+          if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 50) throw new Error('pageSize must be between 1 and 50')
+          const rawStatus = (url.searchParams.get('orderStatus') ?? 'ALL').trim().toUpperCase()
+          if (rawStatus !== 'ALL' && rawStatus !== 'RUNNING' && rawStatus !== 'FINISHED') {
+            throw new Error('orderStatus must be ALL, RUNNING, or FINISHED')
+          }
+          const rawOnlyDc = url.searchParams.get('onlyDataChange')
+          const rawPluginType = url.searchParams.get('pluginType')
+          const pluginType = rawOnlyDc === 'true' || rawOnlyDc === '1'
+            ? 'DATA_CORRECT'
+            : rawOnlyDc === 'false' || rawOnlyDc === '0'
+              ? ''
+              : (rawPluginType ?? '').trim()
+          const rawSearch = (url.searchParams.get('searchContent') ?? '').trim().slice(0, 200)
+          options = {
+            pageNumber,
+            pageSize,
+            orderStatus: rawStatus,
+            pluginType,
+            ...(rawSearch.length > 0 ? { searchContent: rawSearch } : {}),
+          }
+        } catch (error) {
+          writeFailure(res, 400, { code: 'gateway-error', detail: error instanceof Error ? error.message : '' })
+          return
+        }
+        try {
+          const page = await orders.listMyOrders(options, signal)
+          const payload: DmsOrderListPayload = { ok: true, page }
           writeJson(res, 200, payload)
         } catch (error) {
           writeFailure(res, 502, toRouteFailure(error))

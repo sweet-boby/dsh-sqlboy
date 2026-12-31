@@ -8,7 +8,7 @@
 
 import type { ColumnMeta } from './domain/column-meta.js'
 import type {
-  DmsCreateOrderInput, DmsOrderMetadata, DmsOrderSubmitConfirmInfo, DmsOrderSummary, DmsOrderUser,
+  DmsCreateOrderInput, DmsOrderListPage, DmsOrderMetadata, DmsOrderSubmitConfirmInfo, DmsOrderSummary, DmsOrderUser,
 } from './domain/dms-order.js'
 import type { ConnectionTarget, ResultSet, SqlFailure, SqlFailureCode } from './domain/result-set.js'
 import type { TableInfo } from './domain/table-meta.js'
@@ -236,6 +236,8 @@ export const DMS_ORDER_CONFIRM_INFO_PATH = '/dsh-sqlboy/dms-order/confirm-info'
 export const DMS_ORDER_SUBMIT_PATH = '/dsh-sqlboy/dms-order/submit'
 /** Path closing a draft DMS order. */
 export const DMS_ORDER_CLOSE_PATH = '/dsh-sqlboy/dms-order/close'
+/** Path listing DMS data change orders submitted by the current user. */
+export const DMS_ORDER_LIST_PATH = '/dsh-sqlboy/dms-order/list'
 
 /** DMS change order metadata response. */
 export type DmsOrderMetaPayload =
@@ -291,4 +293,9 @@ export interface DmsOrderCloseRequest {
 /** Generic response for mutating DMS data change order actions. */
 export type DmsOrderActionPayload =
   | { readonly ok: true }
+  | { readonly ok: false; readonly failure: SqlFailure }
+
+/** Paginated response listing orders submitted by the signed-in DMS user. */
+export type DmsOrderListPayload =
+  | { readonly ok: true; readonly page: DmsOrderListPage }
   | { readonly ok: false; readonly failure: SqlFailure }

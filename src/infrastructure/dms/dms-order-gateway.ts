@@ -12,7 +12,9 @@ import { GatewayError } from '../../application/ports.js'
 import {
   type DmsCreateOrderInput,
   dmsOrderDetailUrl,
+  type DmsOrderListPage,
   type DmsOrderMetadata,
+  type DmsOrderStatusFilter,
   type DmsOrderSubmitConfirmInfo,
   type DmsOrderSummary,
   type DmsOrderUser,
@@ -21,6 +23,7 @@ import {
   parseDmsCreateOrderResponse,
   parseDmsExecModeList,
   parseDmsOrderDetail,
+  parseDmsOrderList,
   parseDmsSubmitConfirmInfo,
   parseDmsUserSearch,
   validateCreateOrderInput,
@@ -54,7 +57,14 @@ type OrderRawEvalResult =
 
 type OrderDetailEvalResult =
   | { readonly authRequired: true }
-  | { readonly ok: true; readonly detailRaw: string; readonly checkListRaw: string | null }
+  | {
+      readonly ok: true
+      readonly detailRaw: string
+      readonly checkListRaw: string | null
+      readonly workflowRaw?: string | null
+      readonly auditRaw?: string | null
+      readonly logsRaw?: string | null
+    }
   | { readonly ok: false; readonly error: string }
 
 type OrderModifySqlEvalResult =
@@ -206,10 +216,13 @@ return { ok: true, rawJson: res.text };
 `
 
 const FETCH_ORDER_DETAIL_FN = ORDER_COMMON_SNIPPET + `
-const detailRes = await postForm('/order/detail', { orderId: Number(arg.orderId) }, 'DMS order detail');
+const orderId = Number(arg.orderId);
+const detailRes = await postForm('/order/detail', { orderId }, 'DMS order detail');
 if (detailRes.authRequired) return { authRequired: true };
 if (detailRes.httpError) return { ok: false, error: detailRes.httpError };
 let taskId = null;
+let hasInlineChecks = false;
+let workflowInstanceId = null;
 try {
   const parsed = JSON.parse(detailRes.text);
   const root = parsed && typeof parsed.root === 'object' && parsed.root !== null ? parsed.root : parsed;
@@ -217,19 +230,48 @@ try {
   const dcConfig = extra && typeof extra.dcConfigDO === 'object' && extra.dcConfigDO !== null ? extra.dcConfigDO : null;
   const candidate = dcConfig ? Number(dcConfig.currentTaskId) : NaN;
   if (Number.isInteger(candidate) && candidate > 0) taskId = candidate;
+  if (extra && Array.isArray(extra.taskCheckDOList) && extra.taskCheckDOList.length > 0) hasInlineChecks = true;
+  const wfCandidate = root ? Number(root.workflowInstanceId) : NaN;
+  if (Number.isInteger(wfCandidate) && wfCandidate > 0) workflowInstanceId = wfCandidate;
 } catch {}
-let checkListRaw = null;
-if (taskId !== null) {
-  const checkRes = await postJson('/order/action', {
-    orderId: Number(arg.orderId),
-    actionName: 'getTaskCheckList',
-    actionDetail: { taskId },
-  }, 'DMS getTaskCheckList');
-  if (checkRes.authRequired) return { authRequired: true };
-  if (checkRes.httpError) return { ok: false, error: checkRes.httpError };
-  checkListRaw = checkRes.text;
+const safeCall = async (promise) => {
+  try { return await promise; } catch { return { authRequired: false, httpError: 'fetch failed', text: '' }; }
+};
+const [checkRes, logsRes, wfRes] = await Promise.all([
+  !hasInlineChecks && taskId !== null
+    ? safeCall(postJson('/order/action', {
+        orderId,
+        actionName: 'getTaskCheckList',
+        actionDetail: { taskId },
+      }, 'DMS getTaskCheckList'))
+    : Promise.resolve(null),
+  safeCall(postForm('/order/logs', { orderId }, 'DMS order logs')),
+  workflowInstanceId !== null
+    ? safeCall(postForm('/workflowx/loadWorkflowRuntimeInstance', { runtimeInsId: workflowInstanceId }, 'DMS workflow detail'))
+    : Promise.resolve(null),
+]);
+if ((checkRes && checkRes.authRequired) || (logsRes && logsRes.authRequired) || (wfRes && wfRes.authRequired)) {
+  return { authRequired: true };
 }
-return { ok: true, detailRaw: detailRes.text, checkListRaw };
+const checkListRaw = checkRes && !checkRes.httpError ? checkRes.text : null;
+const logsRaw = logsRes && !logsRes.httpError ? logsRes.text : null;
+const workflowRaw = wfRes && !wfRes.httpError ? wfRes.text : null;
+let auditRaw = null;
+if (workflowRaw) {
+  let auditId = null;
+  try {
+    const parsedWf = JSON.parse(workflowRaw);
+    const wfRoot = parsedWf && typeof parsedWf.root === 'object' && parsedWf.root !== null ? parsedWf.root : null;
+    const rawKey = wfRoot && wfRoot.realWorkKey !== undefined && wfRoot.realWorkKey !== null ? Number(wfRoot.realWorkKey) : NaN;
+    if (Number.isInteger(rawKey) && rawKey > 0) auditId = rawKey;
+  } catch {}
+  if (auditId !== null) {
+    const auditRes = await safeCall(postForm('/workflow/query-detail', { auditId }, 'DMS workflow audit detail'));
+    if (auditRes && auditRes.authRequired) return { authRequired: true };
+    if (auditRes && !auditRes.httpError) auditRaw = auditRes.text;
+  }
+}
+return { ok: true, detailRaw: detailRes.text, checkListRaw, workflowRaw, auditRaw, logsRaw };
 `
 
 const MODIFY_AFFECT_ROWS_FN = ORDER_COMMON_SNIPPET + `
@@ -293,6 +335,25 @@ const res = await postForm('/order/close', {
   orderId: Number(arg.orderId),
   message: String(arg.message),
 }, 'DMS order close');
+if (res.authRequired) return { authRequired: true };
+if (res.httpError) return { ok: false, error: res.httpError };
+return { ok: true, rawJson: res.text };
+`
+
+const LIST_MY_ORDERS_FN = ORDER_COMMON_SNIPPET + `
+const limit = Math.max(1, Math.min(50, Number(arg.pageSize) || 15));
+const pageNumber = Math.max(1, Number(arg.pageNumber) || 1);
+const payload = {
+  resultType: 'AS_COMMITTER',
+  status: String(arg.orderStatus || 'ALL'),
+  pluginType: typeof arg.pluginType === 'string' ? arg.pluginType : '',
+  page: { offset: (pageNumber - 1) * limit, limit },
+  searchSource: 'MY_ORDER',
+};
+if (typeof arg.searchContent === 'string' && arg.searchContent.trim().length > 0) {
+  payload.searchContent = arg.searchContent.trim();
+}
+const res = await postJson('/order/list/commonSearch?searchSource=MY_ORDER', payload, 'DMS order list');
 if (res.authRequired) return { authRequired: true };
 if (res.httpError) return { ok: false, error: res.httpError };
 return { ok: true, rawJson: res.text };
@@ -460,7 +521,11 @@ export class DmsOrderGateway {
       throw new GatewayError('gateway-error', result.error)
     }
     try {
-      return parseDmsOrderDetail(result.detailRaw, result.checkListRaw)
+      return parseDmsOrderDetail(result.detailRaw, result.checkListRaw, {
+        workflowRaw: result.workflowRaw ?? null,
+        auditRaw: result.auditRaw ?? null,
+        logsRaw: result.logsRaw ?? null,
+      })
     } catch (err) {
       mapDmsQueryError(err)
     }
@@ -582,6 +647,45 @@ export class DmsOrderGateway {
     }
     try {
       parseDmsActionAck(result.rawJson)
+    } catch (err) {
+      mapDmsQueryError(err)
+    }
+  }
+
+  /**
+   * List orders submitted by the current DMS user (`AS_COMMITTER`).
+   * @param options - pagination and status filter.
+   * @param signal - caller cancellation.
+   * @returns normalized order list page.
+   */
+  async listMyOrders(
+    options: {
+      readonly pageNumber?: number | undefined
+      readonly pageSize?: number | undefined
+      readonly orderStatus?: DmsOrderStatusFilter | undefined
+      readonly pluginType?: string | undefined
+      readonly searchContent?: string | undefined
+    },
+    signal: AbortSignal,
+  ): Promise<DmsOrderListPage> {
+    const pageNumber = options.pageNumber !== undefined && Number.isInteger(options.pageNumber) && options.pageNumber >= 1
+      ? options.pageNumber
+      : 1
+    const rawSize = options.pageSize !== undefined && Number.isInteger(options.pageSize) ? options.pageSize : 15
+    const pageSize = Math.max(1, Math.min(50, rawSize))
+    const orderStatus: DmsOrderStatusFilter = options.orderStatus ?? 'ALL'
+    const pluginType = typeof options.pluginType === 'string' ? options.pluginType.trim() : ''
+    const searchContent = typeof options.searchContent === 'string' ? options.searchContent.trim() : ''
+    const result = await this.evaluateReadWithAuthRecovery<OrderRawEvalResult>(
+      LIST_MY_ORDERS_FN,
+      { pageNumber, pageSize, orderStatus, pluginType, searchContent },
+      signal,
+    )
+    if (!result.ok) {
+      throw new GatewayError('gateway-error', result.error)
+    }
+    try {
+      return parseDmsOrderList(result.rawJson, pageNumber, pageSize)
     } catch (err) {
       mapDmsQueryError(err)
     }
