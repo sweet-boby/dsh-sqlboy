@@ -7,6 +7,9 @@
  */
 
 import type { ColumnMeta } from './domain/column-meta.js'
+import type {
+  DmsCreateOrderInput, DmsOrderMetadata, DmsOrderSubmitConfirmInfo, DmsOrderSummary, DmsOrderUser,
+} from './domain/dms-order.js'
 import type { ConnectionTarget, ResultSet, SqlFailure, SqlFailureCode } from './domain/result-set.js'
 import type { TableInfo } from './domain/table-meta.js'
 
@@ -60,6 +63,7 @@ export interface RunnerConfig {
     readonly driver: 'auto' | 'cdp' | 'ego-browser'
     readonly readOnly: boolean
     readonly columnMetadata: boolean
+    readonly changeOrder: boolean
   } | undefined
 }
 
@@ -191,6 +195,7 @@ export interface HealthPayload {
     readonly enabled: boolean
     readonly available: boolean
     readonly driver: string | null
+    readonly changeOrder: boolean
   } | undefined
 }
 
@@ -211,4 +216,79 @@ export interface OpenTableInDbxRequest {
 /** Generic response for one-shot desktop handoff actions. */
 export type ActionPayload =
   | { readonly ok: true; readonly detail: string }
+  | { readonly ok: false; readonly failure: SqlFailure }
+
+/** Path returning DMS data change order classify and exec-mode options. */
+export const DMS_ORDER_META_PATH = '/dsh-sqlboy/dms-order/meta'
+/** Path searching DMS users for order stakeholders. */
+export const DMS_ORDER_USERS_PATH = '/dsh-sqlboy/dms-order/users'
+/** Path creating a draft DMS data change order and starting precheck. */
+export const DMS_ORDER_CREATE_PATH = '/dsh-sqlboy/dms-order/create'
+/** Path returning one DMS data change order detail and precheck checks. */
+export const DMS_ORDER_DETAIL_PATH = '/dsh-sqlboy/dms-order/detail'
+/** Path updating estimated affected rows on a draft DMS order. */
+export const DMS_ORDER_MODIFY_ROWS_PATH = '/dsh-sqlboy/dms-order/modify-rows'
+/** Path updating execution SQL on a draft DMS order and retrying precheck. */
+export const DMS_ORDER_MODIFY_SQL_PATH = '/dsh-sqlboy/dms-order/modify-sql'
+/** Path returning pre-approval submission summary info for a DMS order. */
+export const DMS_ORDER_CONFIRM_INFO_PATH = '/dsh-sqlboy/dms-order/confirm-info'
+/** Path submitting a prechecked DMS order for workflow approval. */
+export const DMS_ORDER_SUBMIT_PATH = '/dsh-sqlboy/dms-order/submit'
+/** Path closing a draft DMS order. */
+export const DMS_ORDER_CLOSE_PATH = '/dsh-sqlboy/dms-order/close'
+
+/** DMS change order metadata response. */
+export type DmsOrderMetaPayload =
+  | { readonly ok: true; readonly metadata: DmsOrderMetadata }
+  | { readonly ok: false; readonly failure: SqlFailure }
+
+/** DMS user search response. */
+export type DmsOrderUsersPayload =
+  | { readonly ok: true; readonly users: readonly DmsOrderUser[] }
+  | { readonly ok: false; readonly failure: SqlFailure }
+
+/** Request body for creating a DMS data change order. */
+export type DmsOrderCreateRequest = DmsCreateOrderInput
+
+/** Response after creating a draft DMS data change order. */
+export type DmsOrderCreatePayload =
+  | { readonly ok: true; readonly orderId: number; readonly detailUrl: string }
+  | { readonly ok: false; readonly failure: SqlFailure }
+
+/** Response carrying one DMS data change order summary and precheck items. */
+export type DmsOrderDetailPayload =
+  | { readonly ok: true; readonly order: DmsOrderSummary }
+  | { readonly ok: false; readonly failure: SqlFailure }
+
+/** Request body for updating estimated affected rows on a draft DMS order. */
+export interface DmsOrderModifyRowsRequest {
+  readonly orderId: number
+  readonly estimateAffectRows: number
+}
+
+/** Request body for updating SQL and retrying precheck on a draft DMS order. */
+export interface DmsOrderModifySqlRequest {
+  readonly orderId: number
+  readonly sql: string
+}
+
+/** Response carrying confirmation summary counts before submitting approval. */
+export type DmsOrderConfirmInfoPayload =
+  | { readonly ok: true; readonly confirmInfo: DmsOrderSubmitConfirmInfo }
+  | { readonly ok: false; readonly failure: SqlFailure }
+
+/** Request body naming one DMS data change order. */
+export interface DmsOrderIdRequest {
+  readonly orderId: number
+}
+
+/** Request body for closing a draft DMS data change order. */
+export interface DmsOrderCloseRequest {
+  readonly orderId: number
+  readonly message: string
+}
+
+/** Generic response for mutating DMS data change order actions. */
+export type DmsOrderActionPayload =
+  | { readonly ok: true }
   | { readonly ok: false; readonly failure: SqlFailure }

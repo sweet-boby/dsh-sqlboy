@@ -8,9 +8,14 @@
 /** Supported browser-bridge backends. */
 export type DmsBridgeDriver = 'cdp' | 'ego-browser'
 
+/** Target DMS console origin for an in-page evaluation. */
+export type DmsEvalTarget = 'sql-console' | 'order-page'
+
 /** Per-evaluation options passed to {@link DmsBrowserBridge.evaluateOnDms}. */
 export interface DmsEvalOptions {
-  /** Force a fresh navigation/reload of the DMS console page before evaluating. */
+  /** Target DMS origin (`'sql-console'` by default). */
+  readonly target?: DmsEvalTarget | undefined
+  /** Force a fresh navigation/reload of the target DMS page before evaluating. */
   readonly forceReload?: boolean | undefined
 }
 
@@ -40,11 +45,15 @@ export interface DmsBrowserBridge {
 /** Canonical DMS SQL console entry URL. */
 export const DMS_CONSOLE_ENTRY_URL = 'https://dmsnext.console.aliyun.com/_console/sql-console'
 
+/** Canonical DMS data-change order entry URL. */
+export const DMS_ORDER_ENTRY_URL = 'https://dms.aliyun.com/order/page'
+
 /** Hostnames used by Alibaba Cloud interactive sign-in redirects. */
 const LOGIN_HOSTNAMES = new Set([
   'account.aliyun.com',
   'signin.aliyun.com',
   'passport.aliyun.com',
+  'login.aliyun.com',
 ])
 
 /**
@@ -72,6 +81,21 @@ export function isDmsConsoleUrl(url: string): boolean {
   try {
     const parsed = new URL(url)
     return parsed.hostname.toLowerCase() === 'dmsnext.console.aliyun.com'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Determine whether a URL belongs to the DMS order console origin.
+ * @param url - candidate page URL.
+ * @returns true when the host is `dms.aliyun.com`.
+ */
+export function isDmsOrderUrl(url: string): boolean {
+  if (url.trim().length === 0) return false
+  try {
+    const parsed = new URL(url)
+    return parsed.hostname.toLowerCase() === 'dms.aliyun.com'
   } catch {
     return false
   }

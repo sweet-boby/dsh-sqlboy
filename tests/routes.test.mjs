@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
+import { GatewayError } from '../lib/application/ports.js'
 import { registerRoutes } from '../lib/infrastructure/http/routes.js'
 import {
-  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, HEALTH_PATH,
-  OPEN_IN_DBX_PATH, OPEN_TABLE_IN_DBX_PATH, SCHEMA_PATH, TABLE_DETAILS_PATH, TOKEN_HEADER,
+  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH,
+  DMS_ORDER_CLOSE_PATH, DMS_ORDER_CONFIRM_INFO_PATH, DMS_ORDER_CREATE_PATH, DMS_ORDER_DETAIL_PATH,
+  DMS_ORDER_META_PATH, DMS_ORDER_MODIFY_ROWS_PATH, DMS_ORDER_MODIFY_SQL_PATH, DMS_ORDER_SUBMIT_PATH,
+  DMS_ORDER_USERS_PATH, EXECUTE_PATH, HEALTH_PATH, OPEN_IN_DBX_PATH, OPEN_TABLE_IN_DBX_PATH,
+  SCHEMA_PATH, TABLE_DETAILS_PATH, TOKEN_HEADER,
 } from '../lib/wire.js'
 
 const CONFIG = {
@@ -68,6 +72,7 @@ async function boot(overrides = {}) {
   const dispose = registerRoutes({
     server, executeSql, listTargets, describeColumns, describeSchema,
     tableDetails: overrides.tableDetails, health: overrides.health, desktopHandoff: overrides.desktopHandoff,
+    dmsOrders: overrides.dmsOrders,
     config: overrides.config ?? CONFIG,
   })
   const http = createServer((req, res) => {
@@ -475,5 +480,146 @@ test('execute forwards optional SLS timeRange, topic, and powerSql and rejects i
       powerSql: 'yes',
     }, { [TOKEN_HEADER]: 'tok' })
     assert.equal(badRes.status, 400)
+  } finally { await app.close() }
+})
+
+test('dms-order routes return 502 tool-unavailable when disabled', async () => {
+  const app = await boot()
+  try {
+    const meta = await fetch(app.url + DMS_ORDER_META_PATH, { headers: { [TOKEN_HEADER]: 'tok' } })
+    assert.equal(meta.status, 502)
+    assert.deepEqual(await meta.json(), { ok: false, failure: { code: 'tool-unavailable', detail: 'dms-order' } })
+
+    const create = await post(app.url + DMS_ORDER_CREATE_PATH, {
+      connectionId: 'dms:inst-1:mysql',
+      database: 'app_db',
+      sql: 'UPDATE t SET a = 1 WHERE id = 1',
+      comment: 'fix data',
+      classify: 'data_fix',
+      execMode: 'COMMITOR',
+      estimateAffectRows: 1,
+    }, { [TOKEN_HEADER]: 'tok' })
+    assert.equal(create.status, 502)
+    assert.deepEqual(await create.json(), { ok: false, failure: { code: 'tool-unavailable', detail: 'dms-order' } })
+  } finally { await app.close() }
+})
+
+test('dms-order routes enforce auth, method, same-origin, validation, happy paths, and error mapping', async () => {
+  const calls = []
+  const metadata = {
+    classifyList: [{ key: 'data_fix', value: 'Data fix' }],
+    execModeList: [{ key: 'COMMITOR', value: 'Run after approval' }],
+  }
+  const summary = {
+    orderId: 1001,
+    statusCode: 'new',
+    statusDesc: 'Draft',
+    workflowStatusDesc: null,
+    comment: 'fix row',
+    committer: 'alice',
+    gmtCreate: '2026-12-31 10:00:00',
+    taskId: 501,
+    actualAffectRows: 1,
+    estimateAffectRows: 1,
+    execMode: 'COMMITOR',
+    detailUrl: 'https://dms.aliyun.com/order/page/DATA_CORRECT/detail/1001',
+    checks: [],
+    precheckFinished: true,
+    precheckPassed: true,
+    canSubmitApproval: true,
+  }
+  const confirmInfo = {
+    dbNum: 1,
+    sqlNum: 1,
+    sqlNumOfSuccess: 1,
+    totalAffectRows: 1,
+    estimateAffectRows: 1,
+    ignoreAffectRows: false,
+  }
+  const dmsOrders = {
+    async getMetadata() { calls.push('meta'); return metadata },
+    async searchUsers(q) { calls.push('users:' + q); return [{ id: 7, nickName: 'Alice' }] },
+    async createOrder(input) {
+      calls.push('create:' + input.database)
+      return { orderId: 1001, detailUrl: summary.detailUrl }
+    },
+    async getOrderDetail(orderId) {
+      calls.push('detail:' + String(orderId))
+      if (orderId === 401) throw new GatewayError('auth-required', 'DMS login required')
+      return summary
+    },
+    async modifyAffectRows(orderId, rows) { calls.push('rows:' + String(orderId) + ':' + String(rows)) },
+    async modifyExecSqlAndRetry(orderId, sql) { calls.push('sql:' + String(orderId) + ':' + sql) },
+    async getSubmitConfirmInfo(orderId) {
+      calls.push('confirm:' + String(orderId))
+      if (orderId === 403) throw new GatewayError('permission-denied', 'blocked')
+      return confirmInfo
+    },
+    async submitOrderApproval(orderId) { calls.push('submit:' + String(orderId)) },
+    async closeOrder(orderId, message) { calls.push('close:' + String(orderId) + ':' + message) },
+  }
+  const app = await boot({ dmsOrders })
+  const auth = { [TOKEN_HEADER]: 'tok' }
+  try {
+    // Auth, verb, and cross-origin checks
+    assert.equal((await fetch(app.url + DMS_ORDER_META_PATH)).status, 403)
+    assert.equal((await post(app.url + DMS_ORDER_META_PATH, {}, auth)).status, 405)
+    assert.equal((await fetch(app.url + DMS_ORDER_CREATE_PATH, { headers: auth })).status, 405)
+    assert.equal((await post(app.url + DMS_ORDER_CREATE_PATH, {}, { ...auth, origin: 'http://evil.example' })).status, 403)
+
+    // Validation checks
+    assert.equal((await fetch(app.url + DMS_ORDER_DETAIL_PATH + '?orderId=abc', { headers: auth })).status, 400)
+    assert.equal((await fetch(app.url + DMS_ORDER_DETAIL_PATH + '?orderId=0', { headers: auth })).status, 400)
+    assert.equal((await fetch(app.url + DMS_ORDER_CONFIRM_INFO_PATH, { headers: auth })).status, 400)
+    assert.equal((await post(app.url + DMS_ORDER_CREATE_PATH, { connectionId: 'dms:i:mysql', database: 'd', sql: '   ', comment: 'c', classify: 'k', execMode: 'm', estimateAffectRows: 1 }, auth)).status, 400)
+    assert.equal((await post(app.url + DMS_ORDER_CREATE_PATH, { connectionId: 'dms:i:mysql', database: 'd', sql: 'UPDATE t SET a=1', comment: 'c', classify: 'k', execMode: 'm', estimateAffectRows: 0 }, auth)).status, 400)
+    assert.equal((await post(app.url + DMS_ORDER_CREATE_PATH, { connectionId: 'dms:i:mysql', database: 'd', sql: 'UPDATE t SET a=1', comment: 'c', classify: 'k', execMode: 'm', estimateAffectRows: 1, relatedUserIds: ['bad'] }, auth)).status, 400)
+    assert.equal((await post(app.url + DMS_ORDER_MODIFY_ROWS_PATH, { orderId: 1001, estimateAffectRows: 1.5 }, auth)).status, 400)
+    assert.equal((await post(app.url + DMS_ORDER_MODIFY_SQL_PATH, { orderId: 1001, sql: '' }, auth)).status, 400)
+    assert.equal((await post(app.url + DMS_ORDER_SUBMIT_PATH, { orderId: -1 }, auth)).status, 400)
+    assert.equal((await post(app.url + DMS_ORDER_CLOSE_PATH, { orderId: 1001, message: '  ' }, auth)).status, 400)
+    assert.equal(calls.length, 0)
+
+    // Happy paths across all 9 routes
+    assert.deepEqual(await (await fetch(app.url + DMS_ORDER_META_PATH, { headers: auth })).json(), { ok: true, metadata })
+    assert.deepEqual(await (await fetch(app.url + DMS_ORDER_USERS_PATH + '?q=ali', { headers: auth })).json(), { ok: true, users: [{ id: 7, nickName: 'Alice' }] })
+    assert.deepEqual(await (await post(app.url + DMS_ORDER_CREATE_PATH, {
+      connectionId: 'dms:inst-1:mysql',
+      database: 'app_db',
+      sql: 'UPDATE t SET a = 1 WHERE id = 1;',
+      rollbackSql: 'UPDATE t SET a = 0 WHERE id = 1;',
+      comment: 'fix row',
+      classify: 'data_fix',
+      execMode: 'COMMITOR',
+      estimateAffectRows: 1,
+      relatedUserIds: [7],
+    }, auth)).json(), { ok: true, orderId: 1001, detailUrl: summary.detailUrl })
+    assert.deepEqual(await (await fetch(app.url + DMS_ORDER_DETAIL_PATH + '?orderId=1001', { headers: auth })).json(), { ok: true, order: summary })
+    assert.deepEqual(await (await post(app.url + DMS_ORDER_MODIFY_ROWS_PATH, { orderId: 1001, estimateAffectRows: 2 }, auth)).json(), { ok: true })
+    assert.deepEqual(await (await post(app.url + DMS_ORDER_MODIFY_SQL_PATH, { orderId: 1001, sql: 'UPDATE t SET a = 2 WHERE id = 1;' }, auth)).json(), { ok: true })
+    assert.deepEqual(await (await fetch(app.url + DMS_ORDER_CONFIRM_INFO_PATH + '?orderId=1001', { headers: auth })).json(), { ok: true, confirmInfo })
+    assert.deepEqual(await (await post(app.url + DMS_ORDER_SUBMIT_PATH, { orderId: 1001 }, auth)).json(), { ok: true })
+    assert.deepEqual(await (await post(app.url + DMS_ORDER_CLOSE_PATH, { orderId: 1001, message: 'cancel draft' }, auth)).json(), { ok: true })
+
+    assert.deepEqual(calls, [
+      'meta',
+      'users:ali',
+      'create:app_db',
+      'detail:1001',
+      'rows:1001:2',
+      'sql:1001:UPDATE t SET a = 2 WHERE id = 1;',
+      'confirm:1001',
+      'submit:1001',
+      'close:1001:cancel draft',
+    ])
+
+    // Gateway error code preservation
+    const authErr = await fetch(app.url + DMS_ORDER_DETAIL_PATH + '?orderId=401', { headers: auth })
+    assert.equal(authErr.status, 502)
+    assert.deepEqual(await authErr.json(), { ok: false, failure: { code: 'auth-required', detail: 'DMS login required' } })
+
+    const permErr = await fetch(app.url + DMS_ORDER_CONFIRM_INFO_PATH + '?orderId=403', { headers: auth })
+    assert.equal(permErr.status, 502)
+    assert.deepEqual(await permErr.json(), { ok: false, failure: { code: 'permission-denied', detail: 'blocked' } })
   } finally { await app.close() }
 })

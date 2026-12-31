@@ -539,6 +539,22 @@ export class DmsSqlGateway implements SqlGateway {
     return merged
   }
 
+  /**
+   * Resolve an authorized DMS database entry for sibling DMS gateways such as
+   * data-change orders.
+   * @param connectionId - DMS connection id (`dms:<instanceId>:<dbType>`).
+   * @param database - schema/database name.
+   * @param signal - caller cancellation.
+   * @returns the authorized {@link DmsDatabaseEntry}.
+   */
+  resolveAuthorizedDatabase(
+    connectionId: string,
+    database: string,
+    signal: AbortSignal,
+  ): Promise<DmsDatabaseEntry> {
+    return this.resolveDatabaseEntry(connectionId, database, signal)
+  }
+
   /** Resolve one authorized database entry by connection id and schema name. */
   private async resolveDatabaseEntry(
     connectionId: string,

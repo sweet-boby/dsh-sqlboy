@@ -4,6 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { dictionaryFor } from '../lib/client/i18n.js'
 import { CardView } from '../lib/client/card-view.js'
+import { OrderDialogContent } from '../lib/client/order-dialog.js'
 import { ResultToolbar } from '../lib/client/result-view.js'
 
 const copy = dictionaryFor('en')
@@ -205,4 +206,144 @@ test('card view keeps DBX runnable when dmsAuthRequired is true and surfaces DMS
   const trigger = emptyTargetsHtml.match(/<button[^>]*class="dsb-select dsb-db-trigger"[^>]*>/)?.[0]
   assert.ok(trigger)
   assert.equal(trigger.includes('disabled'), false)
+})
+
+test('card view exposes DMS change order button only when canCreateOrder is true and renders inline order status bar', () => {
+  const sampleOrder = {
+    orderId: 9001,
+    statusCode: 'new',
+    statusDesc: 'Draft',
+    workflowStatusDesc: null,
+    comment: 'fix data',
+    committer: 'tester',
+    gmtCreate: '2026-12-31 10:00:00',
+    taskId: 11,
+    actualAffectRows: 2,
+    estimateAffectRows: 2,
+    execMode: 'COMMITOR',
+    detailUrl: 'https://dms.aliyun.com/order/page/DATA_CORRECT/detail/9001',
+    checks: [],
+    precheckFinished: true,
+    precheckPassed: true,
+    canSubmitApproval: true,
+  }
+  const hiddenHtml = renderToStaticMarkup(createElement(CardView, {
+    copy, open: false, modified: false, label: 'sql', isDms: true, canCreateOrder: false,
+    connection: 'dms:1001:mysql', database: 'orders',
+    targets: [{ id: 'dms:1001:mysql', name: 'orders-prod', type: 'mysql', host: 'dms-prod.example.test', port: '3306', database: null, source: 'dms', env: 'product' }],
+    databases: ['orders'], chip: copy.dmsProdReadOnly,
+    editorHost: noop, modeButton: noop, resultHost: noop, onOpenOrder: noop,
+  }))
+  assert.doesNotMatch(hiddenHtml, /class="dsb-action dsb-order-btn"/)
+
+  const shownHtml = renderToStaticMarkup(createElement(CardView, {
+    copy, open: false, modified: false, label: 'sql', isDms: true, canCreateOrder: true,
+    activeOrder: sampleOrder,
+    connection: 'dms:1001:mysql', database: 'orders',
+    targets: [{ id: 'dms:1001:mysql', name: 'orders-prod', type: 'mysql', host: 'dms-prod.example.test', port: '3306', database: null, source: 'dms', env: 'product' }],
+    databases: ['orders'], chip: copy.dmsProdReadOnly,
+    editorHost: noop, modeButton: noop, resultHost: noop,
+    onOpenOrder: noop, onRefreshOrder: noop,
+  }))
+  assert.match(shownHtml, /class="dsb-action dsb-order-btn"[^>]*>Change order<\/button>/)
+  assert.match(shownHtml, /class="dsb-order-bar"/)
+  assert.match(shownHtml, /#9001/)
+  assert.match(shownHtml, /https:\/\/dms\.aliyun\.com\/order\/page\/DATA_CORRECT\/detail\/9001/)
+  assert.match(shownHtml, /Refresh status/)
+  assert.match(shownHtml, /View order/)
+})
+
+test('OrderDialogContent renders form, precheck with row mismatch & approval summary, and submitted phases', () => {
+  const baseProps = {
+    copy,
+    connectionName: 'orders-prod',
+    database: 'orders',
+    isProd: true,
+    sql: "INSERT INTO items (name) VALUES ('a'), ('b');",
+    rollbackSql: '',
+    showRollback: false,
+    classify: 'DATA_FIX',
+    execMode: 'COMMITOR',
+    comment: 'seed rows',
+    estimateRows: '1',
+    metadata: {
+      classifyList: [{ key: 'DATA_FIX', value: 'Data Fix' }],
+      execModeList: [{ key: 'COMMITOR', value: 'Run by submitter' }],
+    },
+    loadingMeta: false,
+    userQuery: '',
+    userResults: [],
+    recentUsers: [{ id: 7, nickName: 'Alice', loginName: 'alice' }],
+    selectedUsers: [{ id: 8, nickName: 'Bob', loginName: 'bob' }],
+    searchingUsers: false,
+    order: null,
+    confirmInfo: null,
+    editingSql: false,
+    revisedSql: '',
+    confirmingClose: false,
+    busyAction: null,
+    error: null,
+    copiedOrderId: false,
+    canCreate: true,
+    onSqlChange: noop, onRollbackSqlChange: noop, onToggleRollback: noop,
+    onClassifyChange: noop, onExecModeChange: noop, onCommentChange: noop,
+    onEstimateRowsChange: noop, onUserQueryChange: noop, onAddUser: noop,
+    onRemoveUser: noop, onCreate: noop, onRefresh: noop, onSyncRows: noop,
+    onToggleEditSql: noop, onRevisedSqlChange: noop, onSubmitRevisedSql: noop,
+    onToggleConfirmClose: noop, onConfirmClose: noop, onSubmitApproval: noop,
+    onCopyOrderId: noop, onClose: noop,
+  }
+
+  const formHtml = renderToStaticMarkup(createElement(OrderDialogContent, { ...baseProps, phase: 'form' }))
+  assert.match(formHtml, /role="dialog"/)
+  assert.match(formHtml, /class="dsb-db-env-badge">PROD<\/span>/)
+  assert.match(formHtml, /Detected ~2 rows/)
+  assert.match(formHtml, /Data Fix/)
+  assert.match(formHtml, /Alice/)
+  assert.match(formHtml, /Bob/)
+  assert.match(formHtml, /Create &amp; precheck/)
+
+  const precheckOrder = {
+    orderId: 9002,
+    statusCode: 'new',
+    statusDesc: 'Draft',
+    workflowStatusDesc: null,
+    comment: 'seed rows',
+    committer: 'tester',
+    gmtCreate: '2026-12-31 10:00:00',
+    taskId: 12,
+    actualAffectRows: 5,
+    estimateAffectRows: 1,
+    execMode: 'COMMITOR',
+    detailUrl: 'https://dms.aliyun.com/order/page/DATA_CORRECT/detail/9002',
+    checks: [
+      { step: 'SQL_REVIEW', label: 'SQL review', status: 'PASS', message: 'ok' },
+      { step: 'ROWS', label: 'Row check', status: 'WARN', message: 'diff' },
+    ],
+    precheckFinished: true,
+    precheckPassed: true,
+    canSubmitApproval: true,
+  }
+  const precheckHtml = renderToStaticMarkup(createElement(OrderDialogContent, {
+    ...baseProps,
+    phase: 'precheck',
+    order: precheckOrder,
+    confirmInfo: { dbNum: 1, sqlNum: 2, sqlNumOfSuccess: 2, totalAffectRows: 5, estimateAffectRows: 5, ignoreAffectRows: false },
+  }))
+  assert.match(precheckHtml, /#9002/)
+  assert.match(precheckHtml, /Precheck passed/)
+  assert.match(precheckHtml, /Estimated 1 rows, precheck found 5 rows/)
+  assert.match(precheckHtml, /Sync affected rows/)
+  assert.match(precheckHtml, /Approval summary/)
+  assert.match(precheckHtml, /Submit for approval/)
+  assert.match(precheckHtml, /Close draft order/)
+
+  const submittedHtml = renderToStaticMarkup(createElement(OrderDialogContent, {
+    ...baseProps,
+    phase: 'submitted',
+    order: { ...precheckOrder, statusCode: 'toaudit', statusDesc: 'Approving', workflowStatusDesc: 'Pending DBA', canSubmitApproval: false },
+  }))
+  assert.match(submittedHtml, /Order submitted for approval/)
+  assert.match(submittedHtml, /Pending DBA/)
+  assert.match(submittedHtml, /Open in DMS/)
 })

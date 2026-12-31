@@ -1,10 +1,12 @@
 import { useState, type RefCallback } from 'react'
 import { createPortal } from 'react-dom'
+import type { DmsOrderSummary, DmsOrderUser } from '../domain/dms-order.js'
 import { isDmsConnectionId, isProdEnvType } from '../domain/dms-target.js'
 import type { ConnectionTarget } from '../domain/result-set.js'
 import { isSlsConnectionId, SLS_TIME_RANGE_PRESETS } from '../domain/sls-query.js'
 import type { CopyKey } from './i18n.js'
 import type { GridCopy } from './grid.js'
+import { OrderDialog, orderStatusMeta } from './order-dialog.js'
 import { SearchablePicker, type PickerExtraGroup } from './searchable-picker.js'
 
 const TIME_RANGE_LABELS: Record<(typeof SLS_TIME_RANGE_PRESETS)[number], CopyKey> = {
@@ -83,6 +85,14 @@ export interface CardViewProps {
   readonly isDms?: boolean | undefined
   readonly isSls?: boolean | undefined
   readonly timeRange?: string | undefined
+  readonly canCreateOrder?: boolean | undefined
+  readonly activeOrder?: DmsOrderSummary | null | undefined
+  readonly orderOpen?: boolean | undefined
+  readonly orderSeedSql?: string | undefined
+  readonly orderRefreshing?: boolean | undefined
+  readonly maxStatements?: number | undefined
+  readonly lastOrderClassify?: string | null | undefined
+  readonly recentOrderUsers?: readonly DmsOrderUser[] | undefined
   onShortcut(event: KeyboardEvent): void
   onRun(): void
   onMode(open: boolean): void
@@ -93,6 +103,12 @@ export interface CardViewProps {
   onRefreshConnections?(): void
   onMaxRows?(limit: number): void
   onOpenInDbx?(): void
+  onOpenOrder?(): void
+  onCloseOrder?(): void
+  onRefreshOrder?(): void
+  onOrderChange?(order: DmsOrderSummary): void
+  onSaveOrderClassify?(key: string): void
+  onRememberOrderUsers?(users: readonly DmsOrderUser[]): void
 }
 
 /** The edit surface, run controls, and result mount follow the host’s original fence. */
@@ -234,6 +250,10 @@ export function CardView({ copy: d, ...p }: CardViewProps) {
           disabled={p.busy || p.dbxStatus === 'busy'} title={d.openInDbx} onClick={p.onOpenInDbx}>
           {p.dbxStatus === 'ok' ? d.openedInDbx : d.openInDbx}
         </button> : null}
+        {p.canCreateOrder === true && p.onOpenOrder !== undefined ? <button type="button" className="dsb-action dsb-order-btn"
+          disabled={p.busy} onClick={p.onOpenOrder}>
+          {d.submitChangeOrder}
+        </button> : null}
       </div>
       <span className="dsb-chip" data-tone={p.refused || isDmsProd || p.dbxStatus === 'error' ? 'warn' : isDms ? 'dms' : undefined}
         data-env={isDmsProd ? 'prod' : undefined} title={p.chipHint}>
@@ -262,6 +282,42 @@ export function CardView({ copy: d, ...p }: CardViewProps) {
         {p.loadingTargets || p.loadingDatabases ? d.reconnecting : d.retry}
       </button> : null}
     </div> : null}
+    {p.activeOrder !== null && p.activeOrder !== undefined ? (() => {
+      const status = orderStatusMeta(d, p.activeOrder)
+      return <div className="dsb-order-bar" role="status">
+        <span className="dsb-order-bar-id">#{p.activeOrder.orderId}</span>
+        <span className="dsb-order-status" data-tone={status.tone}>{status.text}</span>
+        <span className="dsb-order-bar-actions">
+          {p.onRefreshOrder !== undefined ? <button type="button" className="dsb-action"
+            disabled={p.orderRefreshing === true} onClick={p.onRefreshOrder}>
+            {d.refreshOrderStatus}
+          </button> : null}
+          {p.onOpenOrder !== undefined ? <button type="button" className="dsb-action" onClick={p.onOpenOrder}>
+            {d.reopenOrder}
+          </button> : null}
+          <a className="dsb-order-link" href={p.activeOrder.detailUrl} target="_blank" rel="noopener noreferrer">
+            {d.openInDms}
+          </a>
+        </span>
+      </div>
+    })() : null}
+    {p.orderOpen === true && typeof document !== 'undefined' ? (
+      <OrderDialog
+        copy={d}
+        target={selectedTarget}
+        connectionId={p.connection}
+        database={p.database}
+        seedSql={p.orderSeedSql ?? ''}
+        maxStatements={p.maxStatements ?? 20}
+        initialOrder={p.activeOrder ?? null}
+        lastClassify={p.lastOrderClassify ?? null}
+        recentUsers={p.recentOrderUsers ?? []}
+        onSaveClassify={key => { p.onSaveOrderClassify?.(key) }}
+        onRememberUsers={users => { p.onRememberOrderUsers?.(users) }}
+        onOrderChange={order => { p.onOrderChange?.(order) }}
+        onClose={() => { p.onCloseOrder?.() }}
+      />
+    ) : null}
     <div ref={p.resultHost} />
   </>
 }

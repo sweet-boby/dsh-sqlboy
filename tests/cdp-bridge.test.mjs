@@ -9,9 +9,11 @@ import { GatewayError } from '../lib/application/ports.js'
 import { createCdpBrowserBridge } from '../lib/infrastructure/dms/cdp-browser-bridge.js'
 import {
   DMS_CONSOLE_ENTRY_URL,
+  DMS_ORDER_ENTRY_URL,
   extractMarkedPayload,
   isAliyunLoginUrl,
   isDmsConsoleUrl,
+  isDmsOrderUrl,
 } from '../lib/infrastructure/dms/dms-browser-bridge.js'
 import {
   buildEvaluateScript,
@@ -166,6 +168,9 @@ async function startFakeCdpServer(config) {
   for (const t of config.targets) {
     if (t.webSocketDebuggerUrl === '__AUTO__') t.webSocketDebuggerUrl = wsUrl
   }
+  if (config.newTarget && config.newTarget.webSocketDebuggerUrl === '__AUTO__') {
+    config.newTarget.webSocketDebuggerUrl = wsUrl
+  }
 
   return {
     baseUrl,
@@ -183,11 +188,15 @@ test('helper predicates detect login URLs, DMS origin, marked payloads, and bina
   assert.equal(isAliyunLoginUrl('https://account.aliyun.com/login/login.htm'), true)
   assert.equal(isAliyunLoginUrl('https://signin.aliyun.com/sso'), true)
   assert.equal(isAliyunLoginUrl('https://passport.aliyun.com/auth'), true)
+  assert.equal(isAliyunLoginUrl('https://login.aliyun.com/login'), true)
   assert.equal(isAliyunLoginUrl('https://dmsnext.console.aliyun.com/_console/sql-console'), false)
   assert.equal(isAliyunLoginUrl('not-a-url'), false)
 
   assert.equal(isDmsConsoleUrl('https://dmsnext.console.aliyun.com/_console/sql-console'), true)
   assert.equal(isDmsConsoleUrl('https://example.com/'), false)
+
+  assert.equal(isDmsOrderUrl('https://dms.aliyun.com/order/page'), true)
+  assert.equal(isDmsOrderUrl('https://dmsnext.console.aliyun.com/_console/sql-console'), false)
 
   const noisy = [
     '[ego-browser:notice] update available',
@@ -384,6 +393,55 @@ test('createCdpBrowserBridge reuses its login tab, auto-navigates after login, a
   }
 })
 
+test('createCdpBrowserBridge re-navigates a login-stuck owned tab on retry to pick up cookies from another tab', async () => {
+  let currentHref = 'https://signin.aliyun.com/login'
+  let hasSecToken = false
+  const navigatedUrls = []
+
+  const cdp = await startFakeCdpServer({
+    targets: [],
+    onCdp(msg) {
+      if (msg.method === 'Page.navigate') {
+        navigatedUrls.push(msg.params.url)
+        currentHref = DMS_CONSOLE_ENTRY_URL
+        hasSecToken = true
+        return { result: { frameId: 'f1' } }
+      }
+      const expr = msg.params.expression
+      if (expr.includes('hasSecToken')) {
+        return {
+          result: {
+            result: {
+              type: 'object',
+              value: { readyState: 'complete', href: currentHref, hasSecToken },
+            },
+          },
+        }
+      }
+      return { result: { result: { type: 'object', value: { viaSharedCookie: true } } } }
+    },
+  })
+  try {
+    const bridge = createCdpBrowserBridge({ cdpUrl: cdp.baseUrl, idleTimeoutMs: 60_000, queryTimeoutMs: 5000 })
+    await assert.rejects(
+      () => bridge.evaluateOnDms('return { viaSharedCookie: true }', null, new AbortController().signal),
+      err => err instanceof GatewayError && err.code === 'auth-required',
+    )
+    assert.equal(cdp.requests.filter(r => r.url.startsWith('/json/new?')).length, 1)
+
+    // User signed in via a different tab; owned tab is STILL on signin.aliyun.com.
+    const out = await bridge.evaluateOnDms('return { viaSharedCookie: true }', null, new AbortController().signal)
+    assert.deepEqual(out, { viaSharedCookie: true })
+    assert.deepEqual(navigatedUrls, [DMS_CONSOLE_ENTRY_URL])
+    assert.equal(cdp.requests.filter(r => r.url.startsWith('/json/new?')).length, 1)
+
+    await bridge.dispose()
+    assert.deepEqual(cdp.closedIds, ['created-tab-1'])
+  } finally {
+    await cdp.close()
+  }
+})
+
 test('createEgoBrowserBridge extracts sentinel-marked JSON even when routed to stderr', async () => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'dsb-ego-stderr-'))
   try {
@@ -412,7 +470,59 @@ test('buildEvaluateScript reclaims delegated TaskSpaces via takeOverTaskSpace an
   const script = buildEvaluateScript('return 1', { a: 1 }, true)
   assert.equal(script.includes('existing.ownership === "agentDelegatedToUser"'), true)
   assert.equal(script.includes('await takeOverTaskSpace(existing.id)'), true)
+  assert.equal(script.includes('stillOnLogin'), false)
+  assert.equal(script.includes('login.aliyun.com'), true)
+  assert.equal(script.includes('if (FORCE_RELOAD || !isTargetUrl(currentUrl))'), true)
+  assert.equal(script.includes('probe.readyState === "complete" && isLoginUrl(probe.href)'), true)
   assert.equal(script.includes('await task.handOff()'), true)
   assert.equal(script.includes('const FORCE_RELOAD = true;'), true)
   assert.equal(script.includes('delete window.__dshSqlboyDmsWs;'), true)
+  assert.equal(script.includes('const TARGET = "sql-console";'), true)
+
+  const orderScript = buildEvaluateScript('return 2', { b: 2 }, false, 'order-page')
+  assert.equal(orderScript.includes('const TARGET = "order-page";'), true)
+  assert.equal(orderScript.includes(JSON.stringify(DMS_ORDER_ENTRY_URL)), true)
+  assert.equal(orderScript.includes('p.label === "p2"'), true)
+  assert.equal(orderScript.includes('!isLoginUrl(probe.href) && isOrderUrl(probe.href)'), true)
+})
+
+test('createCdpBrowserBridge isolates sql-console and order-page tabs and skips SEC_TOKEN on order-page', async () => {
+  const cdp = await startFakeCdpServer({
+    targets: [
+      { id: 'user-sql-tab', type: 'page', url: DMS_CONSOLE_ENTRY_URL, webSocketDebuggerUrl: '__AUTO__' },
+    ],
+    newTarget: {
+      id: 'created-order-tab',
+      type: 'page',
+      url: DMS_ORDER_ENTRY_URL,
+      webSocketDebuggerUrl: '__AUTO__',
+    },
+    onCdp(msg) {
+      const expr = msg.params.expression
+      if (expr.includes('hasSecToken')) {
+        return {
+          result: {
+            result: {
+              type: 'object',
+              value: { readyState: 'complete', href: DMS_ORDER_ENTRY_URL, hasSecToken: false },
+            },
+          },
+        }
+      }
+      return { result: { result: { type: 'object', value: { ok: 'order' } } } }
+    },
+  })
+  try {
+    const bridge = createCdpBrowserBridge({ cdpUrl: cdp.baseUrl, idleTimeoutMs: 60_000, queryTimeoutMs: 5000 })
+    const out = await bridge.evaluateOnDms('return { ok: "order" }', {}, new AbortController().signal, { target: 'order-page' })
+    assert.deepEqual(out, { ok: 'order' })
+    const newTabReq = cdp.requests.find(r => r.url.startsWith('/json/new?'))
+    assert.ok(newTabReq)
+    assert.equal(decodeURIComponent(newTabReq.url.slice('/json/new?'.length)), DMS_ORDER_ENTRY_URL)
+    await bridge.dispose()
+    // Closed only the created order tab, never the user's SQL console tab.
+    assert.deepEqual(cdp.closedIds, ['created-order-tab'])
+  } finally {
+    await cdp.close()
+  }
 })

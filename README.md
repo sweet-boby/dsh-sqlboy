@@ -100,6 +100,7 @@ dsh plugin --profile web remove dsh-sqlboy
       readOnly: true         # 独立只读锁（即使全局 readOnly: false 仍拦截写/DDL）
       prodOnly: false        # 设为 true 仅列出生产环境实例
       columnMetadata: false  # 默认关闭，避免额外表结构查询
+      changeOrder: false     # 可选，显式开启 V1 数据变更工单（DC_COMMON + TEXT）
       idleTimeoutMs: 900000  # 空闲后自动关闭插件自建标签页/TaskSpace
       queryTimeoutMs: 60000
 ```
@@ -109,6 +110,7 @@ dsh plugin --profile web remove dsh-sqlboy
 - **默认安全策略**：`dms.enabled` 默认 `false`；开启后 `dms.readOnly` 默认 `true`，即使全局 `readOnly: false`，DMS 连接仍会拒绝非只读语句和多语句执行，并在执行前经 `GetSqlConsolePrecheckResult` 复核授权、审核拦截与 `SqlType`。
 - **零 CSV / WebSocket 直连**：在浏览器页面上下文内通过 `onequery` WebSocket 接收 `META` / `ROWS` / `EOF` / `ERROR` 帧，避免触发控制台 CSV 下载或写入查询缓存。
 - **双模式自动选择**：`driver: auto` 下若配置了 `cdpUrl` 则优先走 CDP，否则探测到 `ego-browser` 时使用 Ego Lite，都未命中时回退到 `http://127.0.0.1:9222`。
+- **数据变更工单（可选，`dms.changeOrder: true`）**：支持在 DMS 卡片工具栏对多语句写 SQL（`DC_COMMON` + `TEXT`）发起草稿工单、查看预检结果、调整影响行数或 SQL 重试预检、关闭草稿，并在预检通过且二次确认后提交审批。插件不会跳过预检，也不会自动审批或执行变更。
 
 ## SLS 查询示例
 

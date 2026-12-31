@@ -111,3 +111,38 @@ test('DMS connection preferences stay isolated from DBX and SLS connection memor
   assert.equal(prefs.lastConnection(), 'mysql-1')
   assert.equal(prefs.lastSlsConnection(), 'sls:cn-beijing:proj-a')
 })
+
+test('DMS order classify and recent users preferences deduplicate, cap at 10, and survive corruption', () => {
+  const storage = memoryStorage()
+  const prefs = createDatabasePrefs(storage)
+  assert.equal(prefs.lastOrderClassify(), null)
+  assert.deepEqual(prefs.recentOrderUsers(), [])
+
+  prefs.setOrderClassify('数据修复')
+  assert.equal(prefs.lastOrderClassify(), '数据修复')
+  prefs.setOrderClassify('   ')
+  assert.equal(prefs.lastOrderClassify(), '数据修复')
+
+  prefs.rememberOrderUsers([
+    { id: 1, nickName: 'Alice', loginName: 'alice' },
+    { id: 2, nickName: 'Bob', loginName: null },
+  ])
+  prefs.rememberOrderUsers([
+    { id: 2, nickName: 'Bob', loginName: 'bob' },
+    ...Array.from({ length: 12 }, (_, i) => ({ id: i + 10, nickName: 'User ' + String(i + 10) })),
+  ])
+  const recent = prefs.recentOrderUsers()
+  assert.equal(recent.length, 10)
+  assert.equal(recent[0]?.id, 2)
+  assert.equal(recent[0]?.loginName, 'bob')
+  assert.equal(recent.some(u => u.id === 1), false)
+
+  storage.setItem('dsh-sqlboy/dms-order-users', '{corrupt')
+  assert.deepEqual(prefs.recentOrderUsers(), [])
+  storage.setItem('dsh-sqlboy/dms-order-users', JSON.stringify([
+    { id: -1, nickName: 'Invalid' },
+    { id: 42, nickName: '' },
+    { id: 7, nickName: 'Valid', uid: 'u-7' },
+  ]))
+  assert.deepEqual(prefs.recentOrderUsers(), [{ id: 7, nickName: 'Valid', uid: 'u-7' }])
+})

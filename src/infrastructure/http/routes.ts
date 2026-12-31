@@ -25,12 +25,21 @@ import type { DescribeColumns } from '../../application/describe-columns.js'
 import type { DescribeSchema } from '../../application/describe-schema.js'
 import type { ExecuteSql } from '../../application/execute-sql.js'
 import type { ListTargets } from '../../application/list-targets.js'
+import type {
+  DmsCreateOrderInput, DmsOrderMetadata, DmsOrderSubmitConfirmInfo, DmsOrderSummary, DmsOrderUser,
+} from '../../domain/dms-order.js'
 import {
-  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, HEALTH_PATH,
-  OPEN_IN_DBX_PATH, OPEN_TABLE_IN_DBX_PATH, SCHEMA_PATH, TABLE_DETAILS_PATH, TOKEN_HEADER,
+  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH,
+  DMS_ORDER_CLOSE_PATH, DMS_ORDER_CONFIRM_INFO_PATH, DMS_ORDER_CREATE_PATH, DMS_ORDER_DETAIL_PATH,
+  DMS_ORDER_META_PATH, DMS_ORDER_MODIFY_ROWS_PATH, DMS_ORDER_MODIFY_SQL_PATH, DMS_ORDER_SUBMIT_PATH,
+  DMS_ORDER_USERS_PATH, EXECUTE_PATH, HEALTH_PATH, OPEN_IN_DBX_PATH, OPEN_TABLE_IN_DBX_PATH,
+  SCHEMA_PATH, TABLE_DETAILS_PATH, TOKEN_HEADER,
 } from '../../wire.js'
 import type {
-  ActionPayload, ColumnsPayload, ColumnsRequestBody, ConnectionsPayload, DatabasesPayload, ExecutePayload,
+  ActionPayload, ColumnsPayload, ColumnsRequestBody, ConnectionsPayload, DatabasesPayload,
+  DmsOrderActionPayload, DmsOrderCloseRequest, DmsOrderConfirmInfoPayload, DmsOrderCreatePayload,
+  DmsOrderCreateRequest, DmsOrderDetailPayload, DmsOrderIdRequest, DmsOrderMetaPayload,
+  DmsOrderModifyRowsRequest, DmsOrderModifySqlRequest, DmsOrderUsersPayload, ExecutePayload,
   ExecuteRequestBody, HealthPayload, OpenInDbxRequest, RunnerConfig, SchemaPayload, SchemaRequestBody,
   TableDetailsPart, TableDetailsPayload,
 } from '../../wire.js'
@@ -55,6 +64,22 @@ export interface RouteServer {
   register(route: ExactRoute): () => void
 }
 
+/** DMS Data Change Order operations exposed over `/dsh-sqlboy/dms-order/*`. */
+export interface DmsOrderPort {
+  getMetadata(signal: AbortSignal): Promise<DmsOrderMetadata>
+  searchUsers(query: string, signal: AbortSignal): Promise<DmsOrderUser[]>
+  createOrder(
+    input: DmsCreateOrderInput,
+    signal: AbortSignal,
+  ): Promise<{ readonly orderId: number; readonly detailUrl: string }>
+  getOrderDetail(orderId: number, signal: AbortSignal): Promise<DmsOrderSummary>
+  modifyAffectRows(orderId: number, estimateAffectRows: number, signal: AbortSignal): Promise<void>
+  modifyExecSqlAndRetry(orderId: number, sql: string, signal: AbortSignal): Promise<void>
+  getSubmitConfirmInfo(orderId: number, signal: AbortSignal): Promise<DmsOrderSubmitConfirmInfo>
+  submitOrderApproval(orderId: number, signal: AbortSignal): Promise<void>
+  closeOrder(orderId: number, message: string, signal: AbortSignal): Promise<void>
+}
+
 /** Everything the routes need to answer. */
 export interface RouteDeps {
   /** Host web server. */
@@ -72,6 +97,8 @@ export interface RouteDeps {
   readonly health?: () => HealthPayload
   /** Optional DBX desktop UI handoff actions. */
   readonly desktopHandoff?: Pick<DbxSqlGateway, 'executeAndShow' | 'openTable'>
+  /** Optional DMS Data Change Order gateway (enabled when `dms.changeOrder` is true). */
+  readonly dmsOrders?: DmsOrderPort
   /** Bootstrap facts, including the request token. */
   readonly config: RunnerConfig
 }
@@ -297,6 +324,191 @@ export function registerRoutes(deps: RouteDeps): () => void {
         writeJson(res, outcome.ok ? 200 : 502, payload)
       })
     } }),
+    deps.server.register({ kind: 'exact', path: DMS_ORDER_META_PATH, handler: (req, res) => {
+      if (!allowMethod(req, res, ['GET'])) return
+      if (!authorized(req, deps.config.token)) return deny(res)
+      void withCancellation(res, async signal => {
+        const orders = requireDmsOrders(deps, res)
+        if (orders === null) return
+        try {
+          const metadata = await orders.getMetadata(signal)
+          const payload: DmsOrderMetaPayload = { ok: true, metadata }
+          writeJson(res, 200, payload)
+        } catch (error) {
+          writeFailure(res, 502, toRouteFailure(error))
+        }
+      })
+    } }),
+    deps.server.register({ kind: 'exact', path: DMS_ORDER_USERS_PATH, handler: (req, res) => {
+      if (!allowMethod(req, res, ['GET'])) return
+      if (!authorized(req, deps.config.token)) return deny(res)
+      const query = new URL(req.url ?? '/', 'http://localhost').searchParams.get('q') ?? ''
+      void withCancellation(res, async signal => {
+        const orders = requireDmsOrders(deps, res)
+        if (orders === null) return
+        try {
+          const users = await orders.searchUsers(query, signal)
+          const payload: DmsOrderUsersPayload = { ok: true, users }
+          writeJson(res, 200, payload)
+        } catch (error) {
+          writeFailure(res, 502, toRouteFailure(error))
+        }
+      })
+    } }),
+    deps.server.register({ kind: 'exact', path: DMS_ORDER_CREATE_PATH, handler: (req, res) => {
+      if (!allowMethod(req, res, ['POST'])) return
+      if (!authorized(req, deps.config.token) || !sameOrigin(req)) return deny(res)
+      void withCancellation(res, async signal => {
+        const orders = requireDmsOrders(deps, res)
+        if (orders === null) return
+        let body: DmsOrderCreateRequest
+        try {
+          body = parseDmsOrderCreateBody(await readBody(req))
+        } catch (error) {
+          writeFailure(res, 400, { code: 'gateway-error', detail: error instanceof Error ? error.message : '' })
+          return
+        }
+        try {
+          const created = await orders.createOrder(body, signal)
+          const payload: DmsOrderCreatePayload = { ok: true, orderId: created.orderId, detailUrl: created.detailUrl }
+          writeJson(res, 200, payload)
+        } catch (error) {
+          writeFailure(res, 502, toRouteFailure(error))
+        }
+      })
+    } }),
+    deps.server.register({ kind: 'exact', path: DMS_ORDER_DETAIL_PATH, handler: (req, res) => {
+      if (!allowMethod(req, res, ['GET'])) return
+      if (!authorized(req, deps.config.token)) return deny(res)
+      void withCancellation(res, async signal => {
+        const orders = requireDmsOrders(deps, res)
+        if (orders === null) return
+        let orderId: number
+        try {
+          orderId = parsePositiveIntParam(new URL(req.url ?? '/', 'http://localhost'), 'orderId')
+        } catch (error) {
+          writeFailure(res, 400, { code: 'gateway-error', detail: error instanceof Error ? error.message : '' })
+          return
+        }
+        try {
+          const order = await orders.getOrderDetail(orderId, signal)
+          const payload: DmsOrderDetailPayload = { ok: true, order }
+          writeJson(res, 200, payload)
+        } catch (error) {
+          writeFailure(res, 502, toRouteFailure(error))
+        }
+      })
+    } }),
+    deps.server.register({ kind: 'exact', path: DMS_ORDER_MODIFY_ROWS_PATH, handler: (req, res) => {
+      if (!allowMethod(req, res, ['POST'])) return
+      if (!authorized(req, deps.config.token) || !sameOrigin(req)) return deny(res)
+      void withCancellation(res, async signal => {
+        const orders = requireDmsOrders(deps, res)
+        if (orders === null) return
+        let body: DmsOrderModifyRowsRequest
+        try {
+          body = parseDmsOrderModifyRowsBody(await readBody(req))
+        } catch (error) {
+          writeFailure(res, 400, { code: 'gateway-error', detail: error instanceof Error ? error.message : '' })
+          return
+        }
+        try {
+          await orders.modifyAffectRows(body.orderId, body.estimateAffectRows, signal)
+          const payload: DmsOrderActionPayload = { ok: true }
+          writeJson(res, 200, payload)
+        } catch (error) {
+          writeFailure(res, 502, toRouteFailure(error))
+        }
+      })
+    } }),
+    deps.server.register({ kind: 'exact', path: DMS_ORDER_MODIFY_SQL_PATH, handler: (req, res) => {
+      if (!allowMethod(req, res, ['POST'])) return
+      if (!authorized(req, deps.config.token) || !sameOrigin(req)) return deny(res)
+      void withCancellation(res, async signal => {
+        const orders = requireDmsOrders(deps, res)
+        if (orders === null) return
+        let body: DmsOrderModifySqlRequest
+        try {
+          body = parseDmsOrderModifySqlBody(await readBody(req))
+        } catch (error) {
+          writeFailure(res, 400, { code: 'gateway-error', detail: error instanceof Error ? error.message : '' })
+          return
+        }
+        try {
+          await orders.modifyExecSqlAndRetry(body.orderId, body.sql, signal)
+          const payload: DmsOrderActionPayload = { ok: true }
+          writeJson(res, 200, payload)
+        } catch (error) {
+          writeFailure(res, 502, toRouteFailure(error))
+        }
+      })
+    } }),
+    deps.server.register({ kind: 'exact', path: DMS_ORDER_CONFIRM_INFO_PATH, handler: (req, res) => {
+      if (!allowMethod(req, res, ['GET'])) return
+      if (!authorized(req, deps.config.token)) return deny(res)
+      void withCancellation(res, async signal => {
+        const orders = requireDmsOrders(deps, res)
+        if (orders === null) return
+        let orderId: number
+        try {
+          orderId = parsePositiveIntParam(new URL(req.url ?? '/', 'http://localhost'), 'orderId')
+        } catch (error) {
+          writeFailure(res, 400, { code: 'gateway-error', detail: error instanceof Error ? error.message : '' })
+          return
+        }
+        try {
+          const confirmInfo = await orders.getSubmitConfirmInfo(orderId, signal)
+          const payload: DmsOrderConfirmInfoPayload = { ok: true, confirmInfo }
+          writeJson(res, 200, payload)
+        } catch (error) {
+          writeFailure(res, 502, toRouteFailure(error))
+        }
+      })
+    } }),
+    deps.server.register({ kind: 'exact', path: DMS_ORDER_SUBMIT_PATH, handler: (req, res) => {
+      if (!allowMethod(req, res, ['POST'])) return
+      if (!authorized(req, deps.config.token) || !sameOrigin(req)) return deny(res)
+      void withCancellation(res, async signal => {
+        const orders = requireDmsOrders(deps, res)
+        if (orders === null) return
+        let body: DmsOrderIdRequest
+        try {
+          body = parseDmsOrderIdBody(await readBody(req))
+        } catch (error) {
+          writeFailure(res, 400, { code: 'gateway-error', detail: error instanceof Error ? error.message : '' })
+          return
+        }
+        try {
+          await orders.submitOrderApproval(body.orderId, signal)
+          const payload: DmsOrderActionPayload = { ok: true }
+          writeJson(res, 200, payload)
+        } catch (error) {
+          writeFailure(res, 502, toRouteFailure(error))
+        }
+      })
+    } }),
+    deps.server.register({ kind: 'exact', path: DMS_ORDER_CLOSE_PATH, handler: (req, res) => {
+      if (!allowMethod(req, res, ['POST'])) return
+      if (!authorized(req, deps.config.token) || !sameOrigin(req)) return deny(res)
+      void withCancellation(res, async signal => {
+        const orders = requireDmsOrders(deps, res)
+        if (orders === null) return
+        let body: DmsOrderCloseRequest
+        try {
+          body = parseDmsOrderCloseBody(await readBody(req))
+        } catch (error) {
+          writeFailure(res, 400, { code: 'gateway-error', detail: error instanceof Error ? error.message : '' })
+          return
+        }
+        try {
+          await orders.closeOrder(body.orderId, body.message, signal)
+          const payload: DmsOrderActionPayload = { ok: true }
+          writeJson(res, 200, payload)
+        } catch (error) {
+          writeFailure(res, 502, toRouteFailure(error))
+        }
+      })
+    } }),
   ]
   return () => {
     for (const dispose of disposers) dispose()
@@ -442,6 +654,121 @@ function parseOpenInDbxBody(text: string): OpenInDbxRequest {
   if (typeof connectionId !== 'string' || connectionId.length === 0) throw new Error('connectionId is required')
   if (database !== null && typeof database !== 'string') throw new Error('database must be a string or null')
   return { sql, connectionId, database }
+}
+
+/** Return the DMS order port, or answer 502 when the feature is disabled. */
+function requireDmsOrders(deps: RouteDeps, res: ServerResponse): DmsOrderPort | null {
+  if (deps.dmsOrders !== undefined) return deps.dmsOrders
+  writeFailure(res, 502, { code: 'tool-unavailable', detail: 'dms-order' })
+  return null
+}
+
+/** Parse a JSON string and require a plain object. */
+function requireJsonObject(text: string): Record<string, unknown> {
+  const parsed: unknown = JSON.parse(text)
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('expected a JSON object')
+  }
+  return parsed as Record<string, unknown>
+}
+
+/** Read a required non-blank string field while preserving its exact text. */
+function requireNonEmptyString(record: Record<string, unknown>, key: string): string {
+  const value = record[key]
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new Error(key + ' must be a non-empty string')
+  }
+  return value
+}
+
+/** Read a required positive safe integer field. */
+function requirePositiveInt(record: Record<string, unknown>, key: string): number {
+  const value = record[key]
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    throw new Error(key + ' must be a positive integer')
+  }
+  return value
+}
+
+/** Read a required positive safe integer query parameter. */
+function parsePositiveIntParam(url: URL, name: string): number {
+  const raw = url.searchParams.get(name)
+  if (raw === null || !/^[1-9]\d*$/u.test(raw)) {
+    throw new Error(name + ' must be a positive integer')
+  }
+  const value = Number(raw)
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new Error(name + ' must be a positive integer')
+  }
+  return value
+}
+
+/** Validate the DMS order creation request body. */
+function parseDmsOrderCreateBody(text: string): DmsOrderCreateRequest {
+  const record = requireJsonObject(text)
+  const connectionId = requireNonEmptyString(record, 'connectionId')
+  const database = requireNonEmptyString(record, 'database')
+  const sql = requireNonEmptyString(record, 'sql')
+  const comment = requireNonEmptyString(record, 'comment')
+  const classify = requireNonEmptyString(record, 'classify')
+  const execMode = requireNonEmptyString(record, 'execMode')
+  const estimateAffectRows = requirePositiveInt(record, 'estimateAffectRows')
+  const rollbackSqlRaw = record.rollbackSql
+  if (rollbackSqlRaw !== undefined && rollbackSqlRaw !== null && typeof rollbackSqlRaw !== 'string') {
+    throw new Error('rollbackSql must be a string or null')
+  }
+  const relatedRaw = record.relatedUserIds
+  let relatedUserIds: number[] | undefined
+  if (relatedRaw !== undefined && relatedRaw !== null) {
+    if (!Array.isArray(relatedRaw) || relatedRaw.some(id => typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1)) {
+      throw new Error('relatedUserIds must be an array of positive integers')
+    }
+    relatedUserIds = relatedRaw as number[]
+  }
+  return {
+    connectionId,
+    database,
+    sql,
+    comment,
+    classify,
+    execMode,
+    estimateAffectRows,
+    ...(rollbackSqlRaw !== undefined ? { rollbackSql: rollbackSqlRaw } : {}),
+    ...(relatedUserIds !== undefined ? { relatedUserIds } : {}),
+  }
+}
+
+/** Validate the DMS order row-count update body. */
+function parseDmsOrderModifyRowsBody(text: string): DmsOrderModifyRowsRequest {
+  const record = requireJsonObject(text)
+  return {
+    orderId: requirePositiveInt(record, 'orderId'),
+    estimateAffectRows: requirePositiveInt(record, 'estimateAffectRows'),
+  }
+}
+
+/** Validate the DMS order SQL update body. */
+function parseDmsOrderModifySqlBody(text: string): DmsOrderModifySqlRequest {
+  const record = requireJsonObject(text)
+  return {
+    orderId: requirePositiveInt(record, 'orderId'),
+    sql: requireNonEmptyString(record, 'sql'),
+  }
+}
+
+/** Validate a request body naming one DMS order id. */
+function parseDmsOrderIdBody(text: string): DmsOrderIdRequest {
+  const record = requireJsonObject(text)
+  return { orderId: requirePositiveInt(record, 'orderId') }
+}
+
+/** Validate the DMS order close body. */
+function parseDmsOrderCloseBody(text: string): DmsOrderCloseRequest {
+  const record = requireJsonObject(text)
+  return {
+    orderId: requirePositiveInt(record, 'orderId'),
+    message: requireNonEmptyString(record, 'message'),
+  }
 }
 
 /** Reduce a route exception to a classified failure. */

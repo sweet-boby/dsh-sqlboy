@@ -19,6 +19,8 @@ import type { Root } from 'react-dom/client'
 import { CardView } from './card-view.js'
 import type { CardBannerError } from './card-view.js'
 import type { ColumnMeta } from '../domain/column-meta.js'
+import { isDmsChangeSql } from '../domain/dms-order.js'
+import type { DmsOrderSummary } from '../domain/dms-order.js'
 import { extractDmsDirective, isDmsConnectionId, isProdEnvType } from '../domain/dms-target.js'
 import type { ConnectionTarget } from '../domain/result-set.js'
 import { isSlsConnectionId, looksLikeSlsQuery, parseSlsQuery } from '../domain/sls-query.js'
@@ -30,7 +32,7 @@ import { extractTableRefs } from '../domain/sql-table.js'
 import { classifySql } from '../domain/statement.js'
 import type { RunnerConfig } from '../wire.js'
 import type { ConnectionsPayload } from '../wire.js'
-import { describeColumns, executeSql, listDatabases, openInDbx } from './api.js'
+import { describeColumns, executeSql, fetchDmsOrderDetail, listDatabases, openInDbx } from './api.js'
 import type { SqlFence } from './detect.js'
 import type { SchemaCatalog } from './catalog.js'
 import { SqlEditor } from './editor.js'
@@ -93,6 +95,10 @@ export class SqlCard {
   private connectionError: CardBannerError | null = null
   private databaseError: string | null = null
   private dmsAuthRequired = false
+  private activeOrder: DmsOrderSummary | null = null
+  private orderOpen = false
+  private orderSeedSql = ''
+  private orderRefreshing = false
   private maxRows: number
   private readonly rowLimitOptions: readonly number[]
   private timeRange: string
@@ -196,6 +202,7 @@ export class SqlCard {
     const slsInfo = isSls ? parseSlsQuery(effective) : null
     const info = classifySql(effective)
     const dmsReadOnly = this.deps.config.dms?.readOnly !== false
+    const canCreateOrder = isDms && this.deps.config.dms?.changeOrder === true && this.database !== '' && isDmsChangeSql(effective)
     const refused = !isSls && (isDms ? dmsReadOnly : this.deps.config.readOnly) && info.kind !== 'read'
     const statement = info.statements > 1 ? String(info.statements) + ' ' + d.statements : info.keyword || 'SQL'
     const slsChip = slsInfo === null
@@ -241,6 +248,14 @@ export class SqlCard {
       isDms,
       isSls,
       timeRange: this.timeRange,
+      canCreateOrder,
+      activeOrder: this.activeOrder,
+      orderOpen: this.orderOpen,
+      orderSeedSql: this.orderSeedSql,
+      orderRefreshing: this.orderRefreshing,
+      maxStatements: this.deps.config.maxStatements,
+      lastOrderClassify: this.databasePrefs.lastOrderClassify(),
+      recentOrderUsers: this.databasePrefs.recentOrderUsers(),
       onShortcut: this.onShortcut,
       onRun: () => { void this.run() },
       onMode: open => { this.setMode(open) },
@@ -268,6 +283,22 @@ export class SqlCard {
         this.render()
       },
       onOpenInDbx: () => { void this.handoffToDbx() },
+      onOpenOrder: () => {
+        this.orderSeedSql = this.selection ?? this.effectiveSql()
+        this.orderOpen = true
+        this.render()
+      },
+      onCloseOrder: () => {
+        this.orderOpen = false
+        this.render()
+      },
+      onRefreshOrder: () => { void this.refreshActiveOrder() },
+      onOrderChange: order => {
+        this.activeOrder = order
+        this.render()
+      },
+      onSaveOrderClassify: key => { this.databasePrefs.setOrderClassify(key) },
+      onRememberOrderUsers: users => { this.databasePrefs.rememberOrderUsers(users) },
     }))
   }
 
@@ -537,6 +568,25 @@ export class SqlCard {
       await this.refreshDatabases()
     } else {
       this.render()
+    }
+  }
+
+  /** Refresh the inline status snapshot for the active DMS change order. */
+  private async refreshActiveOrder(): Promise<void> {
+    if (this.disposed || this.activeOrder === null || this.orderRefreshing) return
+    const orderId = this.activeOrder.orderId
+    this.orderRefreshing = true
+    this.render()
+    try {
+      const payload = await fetchDmsOrderDetail(orderId)
+      if (!this.disposed && payload.ok && this.activeOrder?.orderId === orderId) {
+        this.activeOrder = payload.order
+      }
+    } catch {
+      // Keep the last known order snapshot when refresh fails transiently.
+    } finally {
+      this.orderRefreshing = false
+      if (!this.disposed) this.render()
     }
   }
 

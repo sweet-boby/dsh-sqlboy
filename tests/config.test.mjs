@@ -52,6 +52,7 @@ test('misconfiguration fails loud at load', () => {
   assert.throws(() => resolveConfig({ dms: { queryTimeoutMs: 700_000 } }), /queryTimeoutMs/u)
   assert.throws(() => resolveConfig({ dms: { readOnly: 'yes' } }), /readOnly/u)
   assert.throws(() => resolveConfig({ dms: { prodOnly: 'yes' } }), /prodOnly/u)
+  assert.throws(() => resolveConfig({ dms: { changeOrder: 'yes' } }), /changeOrder/u)
 })
 
 test('dms config defaults to opt-in safe settings and accepts valid overrides', () => {
@@ -63,6 +64,7 @@ test('dms config defaults to opt-in safe settings and accepts valid overrides', 
   assert.equal(defaults.readOnly, true)
   assert.equal(defaults.prodOnly, false)
   assert.equal(defaults.columnMetadata, false)
+  assert.equal(defaults.changeOrder, false)
   assert.equal(defaults.idleTimeoutMs, 900_000)
   assert.equal(defaults.queryTimeoutMs, 60_000)
 
@@ -75,6 +77,7 @@ test('dms config defaults to opt-in safe settings and accepts valid overrides', 
       readOnly: false,
       prodOnly: true,
       columnMetadata: true,
+      changeOrder: true,
       idleTimeoutMs: 300_000,
       queryTimeoutMs: 30_000,
     },
@@ -86,6 +89,7 @@ test('dms config defaults to opt-in safe settings and accepts valid overrides', 
   assert.equal(custom.readOnly, false)
   assert.equal(custom.prodOnly, true)
   assert.equal(custom.columnMetadata, true)
+  assert.equal(custom.changeOrder, true)
   assert.equal(custom.idleTimeoutMs, 300_000)
   assert.equal(custom.queryTimeoutMs, 30_000)
 })

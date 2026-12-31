@@ -30,5 +30,6 @@
           readOnly: true
           prodOnly: false
           columnMetadata: false
+          changeOrder: false
           idleTimeoutMs: 900000
           queryTimeoutMs: 60000

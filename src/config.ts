@@ -50,6 +50,8 @@ export interface ResolvedDmsConfig {
   readonly prodOnly: boolean
   /** Whether DMS result headers may be enriched via catalog lookups. */
   readonly columnMetadata: boolean
+  /** Whether opt-in DMS Data Change Order (`DC_COMMON`) routes and UI are enabled. */
+  readonly changeOrder: boolean
   /** Idle timeout before closing an agent-created DMS tab or task space, in milliseconds. */
   readonly idleTimeoutMs: number
   /** Per-query timeout for DMS execution, in milliseconds. */
@@ -192,6 +194,7 @@ function resolveDmsConfig(raw: unknown): ResolvedDmsConfig {
     readOnly: optionalBoolean(record, 'readOnly', 'config.dms.') ?? true,
     prodOnly: optionalBoolean(record, 'prodOnly', 'config.dms.') ?? false,
     columnMetadata: optionalBoolean(record, 'columnMetadata', 'config.dms.') ?? false,
+    changeOrder: optionalBoolean(record, 'changeOrder', 'config.dms.') ?? false,
     idleTimeoutMs,
     queryTimeoutMs,
   }

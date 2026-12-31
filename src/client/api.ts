@@ -11,12 +11,20 @@
  */
 
 import {
-  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH, EXECUTE_PATH, HEALTH_PATH,
-  OPEN_IN_DBX_PATH, OPEN_TABLE_IN_DBX_PATH, SCHEMA_PATH, TABLE_DETAILS_PATH, TOKEN_HEADER,
+  COLUMNS_PATH, CONFIG_PATH, CONNECTIONS_PATH, DATABASES_PATH,
+  DMS_ORDER_CLOSE_PATH, DMS_ORDER_CONFIRM_INFO_PATH, DMS_ORDER_CREATE_PATH,
+  DMS_ORDER_DETAIL_PATH, DMS_ORDER_META_PATH, DMS_ORDER_MODIFY_ROWS_PATH,
+  DMS_ORDER_MODIFY_SQL_PATH, DMS_ORDER_SUBMIT_PATH, DMS_ORDER_USERS_PATH,
+  EXECUTE_PATH, HEALTH_PATH, OPEN_IN_DBX_PATH, OPEN_TABLE_IN_DBX_PATH,
+  SCHEMA_PATH, TABLE_DETAILS_PATH, TOKEN_HEADER,
 } from '../wire.js'
 import type {
-  ActionPayload, ColumnsPayload, ColumnsRequestBody, ConnectionsPayload, DatabasesPayload, ExecutePayload,
-  ExecuteRequestBody, HealthPayload, OpenInDbxRequest, OpenTableInDbxRequest, RunnerConfig, SchemaPayload,
+  ActionPayload, ColumnsPayload, ColumnsRequestBody, ConnectionsPayload, DatabasesPayload,
+  DmsOrderActionPayload, DmsOrderCloseRequest, DmsOrderConfirmInfoPayload,
+  DmsOrderCreatePayload, DmsOrderCreateRequest, DmsOrderDetailPayload,
+  DmsOrderMetaPayload, DmsOrderModifyRowsRequest, DmsOrderModifySqlRequest,
+  DmsOrderUsersPayload, ExecutePayload, ExecuteRequestBody, HealthPayload,
+  OpenInDbxRequest, OpenTableInDbxRequest, RunnerConfig, SchemaPayload,
   SchemaRequestBody, TableDetailsPayload, TableDetailsRequest,
 } from '../wire.js'
 
@@ -285,4 +293,138 @@ export async function readTableDetails(body: TableDetailsRequest, signal: AbortS
   if (response.status === 404 || response.status === 405) return { ok: false, reason: 'host-route-unavailable' }
   if (!response.ok) return { ok: false, failure: { code: 'gateway-error', detail: 'HTTP ' + String(response.status) } }
   return await response.json() as TableDetailsPayload
+}
+
+/**
+ * Load dynamic classify and execution-mode options for DMS data change orders.
+ * @param signal - optional cancellation signal.
+ * @returns the order metadata payload.
+ */
+export async function fetchDmsOrderMeta(signal?: AbortSignal): Promise<DmsOrderMetaPayload> {
+  const response = await authorizedFetch(DMS_ORDER_META_PATH, {
+    ...(signal === undefined ? {} : { signal }),
+  })
+  return await parseJsonPayload<DmsOrderMetaPayload>(response)
+}
+
+/**
+ * Search DMS users for the order's related-user list.
+ * @param query - name or account fragment.
+ * @param signal - optional cancellation signal.
+ * @returns matching users.
+ */
+export async function searchDmsOrderUsers(query: string, signal?: AbortSignal): Promise<DmsOrderUsersPayload> {
+  const url = DMS_ORDER_USERS_PATH + '?q=' + encodeURIComponent(query)
+  const response = await authorizedFetch(url, {
+    ...(signal === undefined ? {} : { signal }),
+  })
+  return await parseJsonPayload<DmsOrderUsersPayload>(response)
+}
+
+/**
+ * Create a DMS data change draft order and trigger precheck.
+ * @param body - validated order creation request.
+ * @param signal - optional cancellation signal.
+ * @returns created order id and detail URL.
+ */
+export async function createDmsOrder(body: DmsOrderCreateRequest, signal?: AbortSignal): Promise<DmsOrderCreatePayload> {
+  const response = await authorizedFetch(DMS_ORDER_CREATE_PATH, {
+    method: 'POST',
+    contentType: 'application/json',
+    body: JSON.stringify(body),
+    ...(signal === undefined ? {} : { signal }),
+  })
+  return await parseJsonPayload<DmsOrderCreatePayload>(response)
+}
+
+/**
+ * Fetch live status and precheck items for a DMS data change order.
+ * @param orderId - DMS order id.
+ * @param signal - optional cancellation signal.
+ * @returns order summary payload.
+ */
+export async function fetchDmsOrderDetail(orderId: number, signal?: AbortSignal): Promise<DmsOrderDetailPayload> {
+  const url = DMS_ORDER_DETAIL_PATH + '?orderId=' + encodeURIComponent(String(orderId))
+  const response = await authorizedFetch(url, {
+    ...(signal === undefined ? {} : { signal }),
+  })
+  return await parseJsonPayload<DmsOrderDetailPayload>(response)
+}
+
+/**
+ * Update the estimated affected rows on a draft DMS data change order.
+ * @param body - order id and updated positive row estimate.
+ * @param signal - optional cancellation signal.
+ * @returns action outcome.
+ */
+export async function modifyDmsOrderRows(body: DmsOrderModifyRowsRequest, signal?: AbortSignal): Promise<DmsOrderActionPayload> {
+  const response = await authorizedFetch(DMS_ORDER_MODIFY_ROWS_PATH, {
+    method: 'POST',
+    contentType: 'application/json',
+    body: JSON.stringify(body),
+    ...(signal === undefined ? {} : { signal }),
+  })
+  return await parseJsonPayload<DmsOrderActionPayload>(response)
+}
+
+/**
+ * Replace the SQL of a draft DMS data change order and retry precheck.
+ * @param body - order id and revised SQL text.
+ * @param signal - optional cancellation signal.
+ * @returns action outcome.
+ */
+export async function modifyDmsOrderSql(body: DmsOrderModifySqlRequest, signal?: AbortSignal): Promise<DmsOrderActionPayload> {
+  const response = await authorizedFetch(DMS_ORDER_MODIFY_SQL_PATH, {
+    method: 'POST',
+    contentType: 'application/json',
+    body: JSON.stringify(body),
+    ...(signal === undefined ? {} : { signal }),
+  })
+  return await parseJsonPayload<DmsOrderActionPayload>(response)
+}
+
+/**
+ * Read DMS approval confirmation counts before submitting a draft order.
+ * @param orderId - DMS order id.
+ * @param signal - optional cancellation signal.
+ * @returns confirmation summary payload.
+ */
+export async function fetchDmsOrderConfirmInfo(orderId: number, signal?: AbortSignal): Promise<DmsOrderConfirmInfoPayload> {
+  const url = DMS_ORDER_CONFIRM_INFO_PATH + '?orderId=' + encodeURIComponent(String(orderId))
+  const response = await authorizedFetch(url, {
+    ...(signal === undefined ? {} : { signal }),
+  })
+  return await parseJsonPayload<DmsOrderConfirmInfoPayload>(response)
+}
+
+/**
+ * Submit a precheck-passed DMS draft order for approval.
+ * @param orderId - DMS order id.
+ * @param signal - optional cancellation signal.
+ * @returns action outcome.
+ */
+export async function submitDmsOrderApproval(orderId: number, signal?: AbortSignal): Promise<DmsOrderActionPayload> {
+  const response = await authorizedFetch(DMS_ORDER_SUBMIT_PATH, {
+    method: 'POST',
+    contentType: 'application/json',
+    body: JSON.stringify({ orderId }),
+    ...(signal === undefined ? {} : { signal }),
+  })
+  return await parseJsonPayload<DmsOrderActionPayload>(response)
+}
+
+/**
+ * Close a draft DMS data change order.
+ * @param body - order id and close reason.
+ * @param signal - optional cancellation signal.
+ * @returns action outcome.
+ */
+export async function closeDmsOrder(body: DmsOrderCloseRequest, signal?: AbortSignal): Promise<DmsOrderActionPayload> {
+  const response = await authorizedFetch(DMS_ORDER_CLOSE_PATH, {
+    method: 'POST',
+    contentType: 'application/json',
+    body: JSON.stringify(body),
+    ...(signal === undefined ? {} : { signal }),
+  })
+  return await parseJsonPayload<DmsOrderActionPayload>(response)
 }

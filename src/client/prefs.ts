@@ -9,6 +9,7 @@
  * @module dsh-sqlboy/client/prefs
  */
 
+import type { DmsOrderUser } from '../domain/dms-order.js'
 import { isDmsConnectionId } from '../domain/dms-target.js'
 import { isSlsConnectionId } from '../domain/sls-query.js'
 
@@ -18,9 +19,13 @@ const CONNECTION_KEY = 'dsh-sqlboy/connection'
 const DMS_CONNECTION_KEY = 'dsh-sqlboy/dms-connection'
 const SLS_CONNECTION_KEY = 'dsh-sqlboy/sls-connection'
 const SLS_TIME_RANGE_KEY = 'dsh-sqlboy/sls-time-range'
+const ORDER_CLASSIFY_KEY = 'dsh-sqlboy/dms-order-classify'
+const ORDER_USERS_KEY = 'dsh-sqlboy/dms-order-users'
 
 /** Most connections remembered; older entries fall off. */
 const MAX_ENTRIES = 40
+/** Most recent DMS order related users remembered. */
+const MAX_ORDER_USERS = 10
 
 /** Remembered database choices. */
 export interface DatabasePrefs {
@@ -40,6 +45,14 @@ export interface DatabasePrefs {
   lastTimeRange(): string | null
   /** @param timeRange - the SLS time range string. */
   setTimeRange(timeRange: string): void
+  /** @returns The last selected DMS order classify key. */
+  lastOrderClassify(): string | null
+  /** @param key - the DMS order classify key. */
+  setOrderClassify(key: string): void
+  /** @returns Recently chosen DMS order related users (most recent first, max 10). */
+  recentOrderUsers(): DmsOrderUser[]
+  /** @param users - users to prepend into the recent list. */
+  rememberOrderUsers(users: readonly DmsOrderUser[]): void
   /**
    * Remember the selected connection and its database together.
    * @param connectionId - selected connection.
@@ -131,6 +144,61 @@ export function createDatabasePrefs(storage: Storage | undefined): DatabasePrefs
     },
     setTimeRange(timeRange: string): void {
       writeKey(SLS_TIME_RANGE_KEY, timeRange)
+    },
+    lastOrderClassify() {
+      return readKey(ORDER_CLASSIFY_KEY)
+    },
+    setOrderClassify(key: string): void {
+      if (key.trim().length > 0) writeKey(ORDER_CLASSIFY_KEY, key.trim())
+    },
+    recentOrderUsers(): DmsOrderUser[] {
+      const raw = readKey(ORDER_USERS_KEY)
+      if (raw === null) return []
+      try {
+        const parsed: unknown = JSON.parse(raw)
+        if (!Array.isArray(parsed)) return []
+        const seen = new Set<number>()
+        const out: DmsOrderUser[] = []
+        for (const item of parsed) {
+          if (typeof item !== 'object' || item === null) continue
+          const rec = item as Record<string, unknown>
+          if (typeof rec.id !== 'number' || !Number.isInteger(rec.id) || rec.id <= 0) continue
+          if (typeof rec.nickName !== 'string' || rec.nickName.length === 0) continue
+          if (seen.has(rec.id)) continue
+          seen.add(rec.id)
+          const loginName = typeof rec.loginName === 'string' || rec.loginName === null ? rec.loginName : undefined
+          const uid = typeof rec.uid === 'string' || rec.uid === null ? rec.uid : undefined
+          out.push({
+            id: rec.id,
+            nickName: rec.nickName,
+            ...(loginName === undefined ? {} : { loginName }),
+            ...(uid === undefined ? {} : { uid }),
+          })
+          if (out.length >= MAX_ORDER_USERS) break
+        }
+        return out
+      } catch {
+        return []
+      }
+    },
+    rememberOrderUsers(users: readonly DmsOrderUser[]): void {
+      if (users.length === 0) return
+      const current = this.recentOrderUsers()
+      const seen = new Set<number>()
+      const merged: DmsOrderUser[] = []
+      for (const user of [...users, ...current]) {
+        if (!Number.isInteger(user.id) || user.id <= 0 || user.nickName.length === 0) continue
+        if (seen.has(user.id)) continue
+        seen.add(user.id)
+        merged.push({
+          id: user.id,
+          nickName: user.nickName,
+          ...(user.loginName === undefined ? {} : { loginName: user.loginName }),
+          ...(user.uid === undefined ? {} : { uid: user.uid }),
+        })
+        if (merged.length >= MAX_ORDER_USERS) break
+      }
+      writeKey(ORDER_USERS_KEY, JSON.stringify(merged))
     },
     setTarget(connectionId, database) {
       setConnection(connectionId)

@@ -15,8 +15,10 @@ import path from 'node:path'
 import { GatewayError } from '../../application/ports.js'
 import {
   DMS_CONSOLE_ENTRY_URL,
+  DMS_ORDER_ENTRY_URL,
   type DmsBrowserBridge,
   type DmsEvalOptions,
+  type DmsEvalTarget,
   extractMarkedPayload,
 } from './dms-browser-bridge.js'
 
@@ -215,23 +217,33 @@ function runEgoScript(
 }
 
 /**
- * Build the `ego-browser nodejs` script that evaluates `fnBody` on the DMS tab.
+ * Build the `ego-browser nodejs` script that evaluates `fnBody` on the target
+ * DMS tab (`p1` for `sql-console`, `p2` for `order-page`).
  * Reclaims delegated spaces via `takeOverTaskSpace` after user sign-in and
- * clears cached `onequery` sockets when `forceReload` is requested.
+ * clears cached `onequery` sockets when `forceReload` targets `sql-console`.
  * @param fnBody - async function body executed in the DMS page context.
  * @param arg - JSON-serializable input exposed as `arg`.
- * @param forceReload - reload the DMS SQL console entry URL before evaluating.
+ * @param forceReload - reload the target DMS entry URL before evaluating.
+ * @param target - target DMS origin (`'sql-console'` or `'order-page'`).
  * @returns Node.js script source passed to `ego-browser nodejs`.
  */
-export function buildEvaluateScript(fnBody: string, arg: unknown, forceReload = false): string {
+export function buildEvaluateScript(
+  fnBody: string,
+  arg: unknown,
+  forceReload = false,
+  target: DmsEvalTarget = 'sql-console',
+): string {
   const serializedArg = arg === undefined ? 'undefined' : JSON.stringify(arg)
+  const entryUrl = target === 'order-page' ? DMS_ORDER_ENTRY_URL : DMS_CONSOLE_ENTRY_URL
   return [
     'const SPACE_NAME = ' + JSON.stringify(EGO_DMS_TASK_SPACE_NAME) + ';',
-    'const ENTRY_URL = ' + JSON.stringify(DMS_CONSOLE_ENTRY_URL) + ';',
+    'const TARGET = ' + JSON.stringify(target) + ';',
+    'const IS_ORDER = TARGET === "order-page";',
+    'const ENTRY_URL = ' + JSON.stringify(entryUrl) + ';',
     'const JSON_START = ' + JSON.stringify(EGO_JSON_START) + ';',
     'const JSON_END = ' + JSON.stringify(EGO_JSON_END) + ';',
     'const FORCE_RELOAD = ' + String(forceReload) + ';',
-    'const LOGIN_HOSTS = new Set(["account.aliyun.com", "signin.aliyun.com", "passport.aliyun.com"]);',
+    'const LOGIN_HOSTS = new Set(["account.aliyun.com", "signin.aliyun.com", "passport.aliyun.com", "login.aliyun.com"]);',
     'const emit = (payload) => {',
     '  process.stdout.write(JSON_START + JSON.stringify(payload) + JSON_END + "\\n");',
     '};',
@@ -241,6 +253,10 @@ export function buildEvaluateScript(fnBody: string, arg: unknown, forceReload = 
     'const isDmsUrl = (url) => {',
     '  try { return new URL(url).hostname.toLowerCase() === "dmsnext.console.aliyun.com"; } catch { return false; }',
     '};',
+    'const isOrderUrl = (url) => {',
+    '  try { return new URL(url).hostname.toLowerCase() === "dms.aliyun.com"; } catch { return false; }',
+    '};',
+    'const isTargetUrl = (url) => (IS_ORDER ? isOrderUrl(url) : isDmsUrl(url));',
     'const clearWsCache = async (page) => {',
     '  await page.evaluate(() => {',
     '    try {',
@@ -252,67 +268,71 @@ export function buildEvaluateScript(fnBody: string, arg: unknown, forceReload = 
     '    } catch {}',
     '  }).catch(() => {});',
     '};',
+    'const pickPage = async (task, delegated) => {',
+    '  const pages = await task.pages();',
+    '  if (IS_ORDER) {',
+    '    const existingOrderPage = pages.find((p) => p.label === "p2");',
+    '    if (existingOrderPage) return existingOrderPage;',
+    '    if (delegated) {',
+    '      const tabs = await task.tabs();',
+    '      const orderTab = tabs.find((t) => !t.label && isOrderUrl(t.url ?? ""));',
+    '      if (orderTab) return await task.adopt(orderTab.page);',
+    '    }',
+    '    return await task.newPage();',
+    '  }',
+    '  const existingSqlPage = pages.find((p) => p.label === "p1") ?? pages[0];',
+    '  if (existingSqlPage) return existingSqlPage;',
+    '  if (delegated) {',
+    '    const tabs = await task.tabs();',
+    '    if (tabs[0]) return await task.adopt(tabs[0].page);',
+    '  }',
+    '  return task.page("p1");',
+    '};',
     'try {',
     '  const spaces = await listTaskSpaces();',
     '  const existing = spaces.find((s) => s.name === SPACE_NAME);',
     '  if (existing && existing.ownership !== "agent" && existing.ownership !== "agentDelegatedToUser") {',
     '    emit({ ok: false, code: "gateway-error", message: "Ego Lite TaskSpace " + SPACE_NAME + " is not agent-owned" });',
     '  } else {',
-    '    let task;',
-    '    let page;',
-    '    let stillOnLogin = false;',
-    '    if (existing && existing.ownership === "agentDelegatedToUser") {',
-    '      task = await takeOverTaskSpace(existing.id);',
-    '      const pages = await task.pages();',
-    '      const tabs = await task.tabs();',
-    '      page = pages[0] ?? (tabs[0] ? await task.adopt(tabs[0].page) : task.page("p1"));',
-    '      const delegatedUrl = await page.evaluate(() => location.href).catch(() => "");',
-    '      if (isLoginUrl(delegatedUrl)) {',
-    '        stillOnLogin = true;',
-    '      } else if (!isDmsUrl(delegatedUrl) || FORCE_RELOAD) {',
-    '        await clearWsCache(page);',
-    '        await page.goto(ENTRY_URL, { waitUntil: "load", timeout: 30000 });',
-    '      }',
-    '    } else {',
-    '      task = existing ? await taskSpace(existing.id) : await taskSpace(SPACE_NAME);',
-    '      const pages = await task.pages();',
-    '      page = pages[0] ?? task.page("p1");',
-    '      const currentUrl = await page.evaluate(() => location.href).catch(() => "");',
-    '      if (FORCE_RELOAD) {',
-    '        await clearWsCache(page);',
-    '        await page.goto(ENTRY_URL, { waitUntil: "load", timeout: 30000 });',
-    '      } else if (!isDmsUrl(currentUrl)) {',
-    '        await page.goto(ENTRY_URL, { waitUntil: "load", timeout: 30000 });',
-    '      }',
+    '    const delegated = Boolean(existing && existing.ownership === "agentDelegatedToUser");',
+    '    const task = delegated',
+    '      ? await takeOverTaskSpace(existing.id)',
+    '      : (existing ? await taskSpace(existing.id) : await taskSpace(SPACE_NAME));',
+    '    const page = await pickPage(task, delegated);',
+    '    const currentUrl = await page.evaluate(() => location.href).catch(() => "");',
+    '    // Re-navigate even from a login URL so cookies refreshed in another tab are picked up.',
+    '    if (FORCE_RELOAD || !isTargetUrl(currentUrl)) {',
+    '      if (!IS_ORDER && FORCE_RELOAD) await clearWsCache(page);',
+    '      await page.goto(ENTRY_URL, { waitUntil: "load", timeout: 30000 });',
     '    }',
-    '    if (stillOnLogin) {',
+    '    const deadline = Date.now() + 15000;',
+    '    let ready = false;',
+    '    let needsLogin = false;',
+    '    while (Date.now() < deadline) {',
+    '      const probe = await page.evaluate(() => ({',
+    '        readyState: document.readyState,',
+    '        href: location.href,',
+    '        hasSecToken: Boolean(window.ALIYUN_CONSOLE_CONFIG && window.ALIYUN_CONSOLE_CONFIG.SEC_TOKEN),',
+    '      })).catch(() => null);',
+    '      if (probe) {',
+    '        if (IS_ORDER) {',
+    '          if (probe.readyState === "complete" && isLoginUrl(probe.href)) { needsLogin = true; break; }',
+    '          if (probe.readyState === "complete" && !isLoginUrl(probe.href) && isOrderUrl(probe.href)) { ready = true; break; }',
+    '        } else {',
+    '          if (probe.readyState === "complete" && isLoginUrl(probe.href)) { needsLogin = true; break; }',
+    '          if (probe.readyState === "complete" && probe.hasSecToken) { ready = true; break; }',
+    '        }',
+    '      }',
+    '      await new Promise((r) => setTimeout(r, 250));',
+    '    }',
+    '    if (needsLogin || !ready) {',
     '      await task.handOff();',
     '      emit({ ok: false, code: "auth-required", message: "DMS login required in Ego Lite" });',
     '    } else {',
-    '      const deadline = Date.now() + 15000;',
-    '      let ready = false;',
-    '      let needsLogin = false;',
-    '      while (Date.now() < deadline) {',
-    '        const probe = await page.evaluate(() => ({',
-    '          readyState: document.readyState,',
-    '          href: location.href,',
-    '          hasSecToken: Boolean(window.ALIYUN_CONSOLE_CONFIG && window.ALIYUN_CONSOLE_CONFIG.SEC_TOKEN),',
-    '        })).catch(() => null);',
-    '        if (probe) {',
-    '          if (isLoginUrl(probe.href)) { needsLogin = true; break; }',
-    '          if (probe.readyState === "complete" && probe.hasSecToken) { ready = true; break; }',
-    '        }',
-    '        await new Promise((r) => setTimeout(r, 250));',
-    '      }',
-    '      if (needsLogin || !ready) {',
-    '        await task.handOff();',
-    '        emit({ ok: false, code: "auth-required", message: "DMS login required in Ego Lite" });',
-    '      } else {',
-    '        const value = await page.evaluate(async (arg) => {',
+    '      const value = await page.evaluate(async (arg) => {',
     fnBody,
-    '        }, ' + serializedArg + ');',
-    '        emit({ ok: true, value });',
-    '      }',
+    '      }, ' + serializedArg + ');',
+    '      emit({ ok: true, value });',
     '    }',
     '  }',
     '} catch (error) {',
@@ -392,7 +412,8 @@ export function createEgoBrowserBridge(options: EgoBrowserBridgeOptions): DmsBro
         clearIdleTimer()
         let authRequired = false
         try {
-          const script = buildEvaluateScript(fnBody, arg, evalOptions?.forceReload === true)
+          const target = evalOptions?.target ?? 'sql-console'
+          const script = buildEvaluateScript(fnBody, arg, evalOptions?.forceReload === true, target)
           const res = await runEgoScript(binary, script, env, options.queryTimeoutMs, signal)
           const payload = extractMarkedPayload(res.stdout, EGO_JSON_START, EGO_JSON_END)
             ?? extractMarkedPayload(res.stderr, EGO_JSON_START, EGO_JSON_END)

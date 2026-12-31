@@ -21,6 +21,7 @@ import { createToolInvoker, inspectDbxTools } from './infrastructure/cordis/tool
 import { DbxSqlGateway } from './infrastructure/dbx/dbx-sql-gateway.js'
 import { createCdpBrowserBridge } from './infrastructure/dms/cdp-browser-bridge.js'
 import type { DmsBrowserBridge } from './infrastructure/dms/dms-browser-bridge.js'
+import { DmsOrderGateway } from './infrastructure/dms/dms-order-gateway.js'
 import { DmsSqlGateway } from './infrastructure/dms/dms-sql-gateway.js'
 import { createEgoBrowserBridge, resolveEgoBrowserBinary } from './infrastructure/dms/ego-browser-bridge.js'
 import { registerRoutes } from './infrastructure/http/routes.js'
@@ -133,6 +134,13 @@ export function apply(ctx: SqlBoyContext, config?: unknown): void {
       queryTimeoutMs: resolved.dms.queryTimeoutMs,
     })
     : null
+  const dmsOrders = dmsBridge !== null && dms !== null && resolved.dms.changeOrder
+    ? new DmsOrderGateway({
+      bridge: dmsBridge,
+      resolveDatabase: (connId, db, signal) => dms.resolveAuthorizedDatabase(connId, db, signal),
+      queryTimeoutMs: resolved.dms.queryTimeoutMs,
+    })
+    : undefined
   const gateway = new CompositeSqlGateway({ dbx, sls, dms })
   const slsAvailable = slsRunner !== null && slsRunner.binary !== null
   const dmsAvailable = dmsBridge !== null && dmsBridge.available
@@ -175,6 +183,7 @@ export function apply(ctx: SqlBoyContext, config?: unknown): void {
       driver: resolved.dms.driver,
       readOnly: resolved.dms.readOnly,
       columnMetadata: resolved.dms.columnMetadata,
+      changeOrder: resolved.dms.changeOrder,
     },
   }
   ctx.effect(
@@ -200,10 +209,12 @@ export function apply(ctx: SqlBoyContext, config?: unknown): void {
               enabled: resolved.dms.enabled,
               available: dmsAvailable,
               driver: dmsBridge?.driver ?? null,
+              changeOrder: resolved.dms.changeOrder,
             },
           }
         },
         desktopHandoff: gateway,
+        ...(dmsOrders !== undefined ? { dmsOrders } : {}),
         config: runnerConfig,
       })
       return () => {

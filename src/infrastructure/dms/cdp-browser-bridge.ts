@@ -12,10 +12,13 @@
 import { GatewayError } from '../../application/ports.js'
 import {
   DMS_CONSOLE_ENTRY_URL,
+  DMS_ORDER_ENTRY_URL,
   type DmsBrowserBridge,
   type DmsEvalOptions,
+  type DmsEvalTarget,
   isAliyunLoginUrl,
   isDmsConsoleUrl,
+  isDmsOrderUrl,
 } from './dms-browser-bridge.js'
 
 /** Options for {@link createCdpBrowserBridge}. */
@@ -279,22 +282,62 @@ class CdpSocketClient {
   }
 }
 
+interface CdpTargetSession {
+  readonly target: DmsEvalTarget
+  readonly entryUrl: string
+  readonly requiresSecToken: boolean
+  readonly isTargetUrl: (url: string) => boolean
+  readonly client: CdpSocketClient
+  ownedTabId: string | null
+  connectedTargetId: string | null
+  awaitingRelogin: boolean
+}
+
+function createTargetSession(target: DmsEvalTarget): CdpTargetSession {
+  if (target === 'order-page') {
+    return {
+      target,
+      entryUrl: DMS_ORDER_ENTRY_URL,
+      requiresSecToken: false,
+      isTargetUrl: isDmsOrderUrl,
+      client: new CdpSocketClient(),
+      ownedTabId: null,
+      connectedTargetId: null,
+      awaitingRelogin: false,
+    }
+  }
+  return {
+    target,
+    entryUrl: DMS_CONSOLE_ENTRY_URL,
+    requiresSecToken: true,
+    isTargetUrl: isDmsConsoleUrl,
+    client: new CdpSocketClient(),
+    ownedTabId: null,
+    connectedTargetId: null,
+    awaitingRelogin: false,
+  }
+}
+
 /**
  * Create a Chrome DevTools Protocol {@link DmsBrowserBridge}.
+ * Maintains isolated tab sessions for `'sql-console'` (`dmsnext.console.aliyun.com`)
+ * and `'order-page'` (`dms.aliyun.com`).
  * @param options - CDP base URL, idle teardown timeout, and per-query timeout.
  * @returns a lazy-connecting CDP bridge.
  */
 export function createCdpBrowserBridge(options: CdpBrowserBridgeOptions): DmsBrowserBridge {
   const baseUrl = normalizeBaseUrl(options.cdpUrl)
   const available = baseUrl.length > 0
-  const client = new CdpSocketClient()
-  let ownedTabId: string | null = null
-  let connectedTargetId: string | null = null
+  const sessions: Record<DmsEvalTarget, CdpTargetSession> = {
+    'sql-console': createTargetSession('sql-console'),
+    'order-page': createTargetSession('order-page'),
+  }
+  const allSessions = (): readonly CdpTargetSession[] => [sessions['sql-console'], sessions['order-page']]
   let idleTimer: ReturnType<typeof setTimeout> | null = null
   let disposed = false
   let chain: Promise<void> = Promise.resolve()
 
-  /** Serialize async work so one tab WebSocket never interleaves conflicting navigations. */
+  /** Serialize async work so concurrent calls never interleave conflicting navigations. */
   const runExclusive = <T>(work: () => Promise<T>): Promise<T> => {
     const next = chain.then(work, work)
     chain = next.then(() => undefined, () => undefined)
@@ -308,10 +351,10 @@ export function createCdpBrowserBridge(options: CdpBrowserBridgeOptions): DmsBro
     }
   }
 
-  const closeOwnedTab = async (): Promise<void> => {
-    const tabId = ownedTabId
-    ownedTabId = null
-    connectedTargetId = null
+  const closeOwnedTab = async (session: CdpTargetSession): Promise<void> => {
+    const tabId = session.ownedTabId
+    session.ownedTabId = null
+    session.connectedTargetId = null
     if (tabId === null || baseUrl.length === 0) return
     try {
       await fetch(baseUrl + '/json/close/' + encodeURIComponent(tabId), {
@@ -322,10 +365,12 @@ export function createCdpBrowserBridge(options: CdpBrowserBridgeOptions): DmsBro
     }
   }
 
-  const teardownSession = async (): Promise<void> => {
+  const teardownAllSessions = async (): Promise<void> => {
     clearIdleTimer()
-    client.close()
-    await closeOwnedTab()
+    for (const session of allSessions()) {
+      session.client.close()
+      await closeOwnedTab(session)
+    }
   }
 
   const touchIdleTimer = (): void => {
@@ -334,7 +379,9 @@ export function createCdpBrowserBridge(options: CdpBrowserBridgeOptions): DmsBro
     idleTimer = setTimeout(() => {
       idleTimer = null
       void runExclusive(async () => {
-        if (client.isOpen || ownedTabId !== null) await teardownSession()
+        if (allSessions().some(s => s.client.isOpen || s.ownedTabId !== null)) {
+          await teardownAllSessions()
+        }
       })
     }, options.idleTimeoutMs)
     idleTimer.unref()
@@ -354,24 +401,35 @@ export function createCdpBrowserBridge(options: CdpBrowserBridgeOptions): DmsBro
     return await response.json() as T
   }
 
-  const findOrCreateTarget = async (signal: AbortSignal): Promise<CdpTarget> => {
+  const findOrCreateTarget = async (session: CdpTargetSession, signal: AbortSignal): Promise<CdpTarget> => {
     const targets = await fetchJson<readonly CdpTarget[]>(baseUrl + '/json/list', 'GET', signal)
+    const otherSession = session.target === 'sql-console' ? sessions['order-page'] : sessions['sql-console']
     const isUsablePage = (t: CdpTarget): boolean =>
       t.type === 'page' && typeof t.webSocketDebuggerUrl === 'string' && t.webSocketDebuggerUrl.length > 0
 
-    // Prefer our previously opened tab (even if redirected to Aliyun login) to avoid spawning duplicates.
-    if (ownedTabId !== null) {
-      const owned = targets.find(t => t.id === ownedTabId && isUsablePage(t))
-      if (owned !== undefined) return owned
-      ownedTabId = null
+    const owned = session.ownedTabId !== null
+      ? targets.find(t => t.id === session.ownedTabId && isUsablePage(t))
+      : undefined
+    if (session.ownedTabId !== null && owned === undefined) {
+      session.ownedTabId = null
+    }
+    if (owned !== undefined && typeof owned.url === 'string' && session.isTargetUrl(owned.url)) {
+      return owned
     }
 
+    // Prefer any open matching tab (e.g. user signed in via another tab) not owned by the sibling target.
     const existing = targets.find(
-      t => isUsablePage(t) && typeof t.url === 'string' && isDmsConsoleUrl(t.url),
+      t => isUsablePage(t)
+        && t.id !== otherSession.ownedTabId
+        && typeof t.url === 'string'
+        && session.isTargetUrl(t.url),
     )
     if (existing !== undefined) return existing
 
-    const newUrl = baseUrl + '/json/new?' + encodeURIComponent(DMS_CONSOLE_ENTRY_URL)
+    // Otherwise reuse our login-stuck tab instead of spawning duplicates.
+    if (owned !== undefined) return owned
+
+    const newUrl = baseUrl + '/json/new?' + encodeURIComponent(session.entryUrl)
     let created: CdpTarget
     try {
       created = await fetchJson<CdpTarget>(newUrl, 'PUT', signal)
@@ -382,13 +440,18 @@ export function createCdpBrowserBridge(options: CdpBrowserBridgeOptions): DmsBro
       created = await fetchJson<CdpTarget>(newUrl, 'GET', signal)
     }
     if (typeof created.id === 'string' && created.id.length > 0) {
-      ownedTabId = created.id
+      session.ownedTabId = created.id
     }
     return created
   }
 
-  const evalExpression = async <T>(expression: string, timeoutMs: number, signal: AbortSignal): Promise<T> => {
-    const raw = await client.send(
+  const evalExpression = async <T>(
+    session: CdpTargetSession,
+    expression: string,
+    timeoutMs: number,
+    signal: AbortSignal,
+  ): Promise<T> => {
+    const raw = await session.client.send(
       'Runtime.evaluate',
       {
         expression,
@@ -404,9 +467,14 @@ export function createCdpBrowserBridge(options: CdpBrowserBridgeOptions): DmsBro
     return raw.result?.value as T
   }
 
-  const probePage = async (timeoutMs: number, signal: AbortSignal): Promise<PageReadyProbe | null> => {
+  const probePage = async (
+    session: CdpTargetSession,
+    timeoutMs: number,
+    signal: AbortSignal,
+  ): Promise<PageReadyProbe | null> => {
     try {
       return await evalExpression<PageReadyProbe>(
+        session,
         '({ readyState: document.readyState, href: location.href, hasSecToken: Boolean(window.ALIYUN_CONSOLE_CONFIG && window.ALIYUN_CONSOLE_CONFIG.SEC_TOKEN) })',
         timeoutMs,
         signal,
@@ -417,9 +485,11 @@ export function createCdpBrowserBridge(options: CdpBrowserBridgeOptions): DmsBro
     }
   }
 
-  const clearInPageWsCache = async (signal: AbortSignal): Promise<void> => {
+  const clearInPageWsCache = async (session: CdpTargetSession, signal: AbortSignal): Promise<void> => {
+    if (session.target !== 'sql-console') return
     try {
       await evalExpression(
+        session,
         '(() => { try { const c = window.__dshSqlboyDmsWs; if (c && typeof c === "object") { for (const k of Object.keys(c)) { try { c[k].close(); } catch {} } } delete window.__dshSqlboyDmsWs; } catch {} })()',
         2000,
         signal,
@@ -429,74 +499,100 @@ export function createCdpBrowserBridge(options: CdpBrowserBridgeOptions): DmsBro
     }
   }
 
-  const navigateToEntry = async (signal: AbortSignal): Promise<void> => {
+  const navigateToEntry = async (session: CdpTargetSession, signal: AbortSignal): Promise<void> => {
     try {
-      await client.send(
+      await session.client.send(
         'Page.navigate',
-        { url: DMS_CONSOLE_ENTRY_URL },
+        { url: session.entryUrl },
         Math.min(10_000, Math.max(1000, options.queryTimeoutMs)),
         signal,
       )
     } catch (err) {
       if (err instanceof GatewayError && err.code === 'cancelled') throw err
-      await evalExpression('location.href = ' + JSON.stringify(DMS_CONSOLE_ENTRY_URL), 5000, signal)
+      await evalExpression(session, 'location.href = ' + JSON.stringify(session.entryUrl), 5000, signal)
     }
   }
 
-  const waitForDmsReady = async (timeoutMs: number, signal: AbortSignal): Promise<void> => {
+  const isProbeReady = (session: CdpTargetSession, probe: PageReadyProbe): boolean => {
+    if (probe.readyState !== 'complete') return false
+    if (isAliyunLoginUrl(probe.href)) return false
+    if (session.requiresSecToken) return probe.hasSecToken
+    return session.isTargetUrl(probe.href)
+  }
+
+  const waitForReady = async (session: CdpTargetSession, timeoutMs: number, signal: AbortSignal): Promise<void> => {
     const deadline = Date.now() + Math.min(15_000, Math.max(1000, timeoutMs))
     while (true) {
       if (signal.aborted) throw new GatewayError('cancelled', '')
       const remaining = deadline - Date.now()
       const probeTimeout = Math.max(1000, Math.min(5000, remaining > 0 ? remaining : 1000))
-      const probe = await probePage(probeTimeout, signal)
+      const probe = await probePage(session, probeTimeout, signal)
       if (probe !== null) {
-        if (isAliyunLoginUrl(probe.href)) {
+        if (probe.readyState === 'complete' && isAliyunLoginUrl(probe.href)) {
+          session.awaitingRelogin = true
           throw new GatewayError('auth-required', 'DMS login required in Chrome')
         }
-        if (probe.readyState === 'complete' && probe.hasSecToken) {
+        if (isProbeReady(session, probe)) {
           return
         }
       }
       if (Date.now() >= deadline) {
+        session.awaitingRelogin = true
         throw new GatewayError('auth-required', 'DMS login required in Chrome')
       }
       await waitMs(250, signal)
     }
   }
 
-  const ensureConnected = async (signal: AbortSignal, forceReload: boolean): Promise<void> => {
+  const ensureConnected = async (
+    session: CdpTargetSession,
+    signal: AbortSignal,
+    forceReload: boolean,
+  ): Promise<void> => {
     if (!available) throw new GatewayError('tool-unavailable', 'cdp: ' + baseUrl)
-    if (!client.isOpen || connectedTargetId === null) {
-      const target = await findOrCreateTarget(signal)
+    const justConnected = !session.client.isOpen || session.connectedTargetId === null
+    if (justConnected) {
+      const target = await findOrCreateTarget(session, signal)
       const wsUrl = target.webSocketDebuggerUrl
       if (typeof wsUrl !== 'string' || wsUrl.length === 0) {
         throw new GatewayError('gateway-error', 'CDP target did not expose webSocketDebuggerUrl')
       }
-      await client.connect(wsUrl, options.queryTimeoutMs, signal)
-      connectedTargetId = target.id ?? wsUrl
+      await session.client.connect(wsUrl, options.queryTimeoutMs, signal)
+      session.connectedTargetId = target.id ?? wsUrl
     }
 
     // Always re-probe readiness so post-login redirects and expired tokens are detected immediately.
     const probeTimeout = Math.max(1000, Math.min(5000, options.queryTimeoutMs))
-    const probe = await probePage(probeTimeout, signal)
+    const probe = await probePage(session, probeTimeout, signal)
     if (forceReload) {
-      await clearInPageWsCache(signal)
-      await navigateToEntry(signal)
-      await waitForDmsReady(options.queryTimeoutMs, signal)
+      await clearInPageWsCache(session, signal)
+      await navigateToEntry(session, signal)
+      await waitForReady(session, options.queryTimeoutMs, signal)
+      session.awaitingRelogin = false
       return
     }
     if (probe !== null && isAliyunLoginUrl(probe.href)) {
-      throw new GatewayError('auth-required', 'DMS login required in Chrome')
-    }
-    if (probe === null || !isDmsConsoleUrl(probe.href)) {
-      await navigateToEntry(signal)
-      await waitForDmsReady(options.queryTimeoutMs, signal)
+      if (justConnected && !session.awaitingRelogin) {
+        session.awaitingRelogin = true
+        throw new GatewayError('auth-required', 'DMS login required in Chrome')
+      }
+      // Re-navigate on retry so cookies refreshed in another Chrome tab are picked up.
+      await clearInPageWsCache(session, signal)
+      await navigateToEntry(session, signal)
+      await waitForReady(session, options.queryTimeoutMs, signal)
+      session.awaitingRelogin = false
       return
     }
-    if (probe.readyState !== 'complete' || !probe.hasSecToken) {
-      await waitForDmsReady(options.queryTimeoutMs, signal)
+    if (probe === null || !session.isTargetUrl(probe.href)) {
+      await navigateToEntry(session, signal)
+      await waitForReady(session, options.queryTimeoutMs, signal)
+      session.awaitingRelogin = false
+      return
     }
+    if (!isProbeReady(session, probe)) {
+      await waitForReady(session, options.queryTimeoutMs, signal)
+    }
+    session.awaitingRelogin = false
   }
 
   return {
@@ -506,22 +602,23 @@ export function createCdpBrowserBridge(options: CdpBrowserBridgeOptions): DmsBro
       if (disposed) return Promise.reject(new GatewayError('gateway-error', 'CDP bridge has been disposed'))
       if (signal.aborted) return Promise.reject(new GatewayError('cancelled', ''))
       if (!available) return Promise.reject(new GatewayError('tool-unavailable', 'cdp: ' + baseUrl))
+      const session = sessions[evalOptions?.target ?? 'sql-console']
       return runExclusive(async () => {
         if (disposed) throw new GatewayError('gateway-error', 'CDP bridge has been disposed')
         if (signal.aborted) throw new GatewayError('cancelled', '')
         clearIdleTimer()
         let authRequired = false
         try {
-          await ensureConnected(signal, evalOptions?.forceReload === true)
+          await ensureConnected(session, signal, evalOptions?.forceReload === true)
           const serializedArg = arg === undefined ? 'undefined' : JSON.stringify(arg)
           const expression = '(async (arg) => { ' + fnBody + ' })(' + serializedArg + ')'
-          return await evalExpression<T>(expression, options.queryTimeoutMs, signal)
+          return await evalExpression<T>(session, expression, options.queryTimeoutMs, signal)
         } catch (err) {
           if (err instanceof GatewayError && err.code === 'auth-required') {
             authRequired = true
           }
           if (err instanceof GatewayError && err.code === 'cancelled') {
-            client.close()
+            session.client.close()
           }
           throw err
         } finally {
@@ -532,9 +629,12 @@ export function createCdpBrowserBridge(options: CdpBrowserBridgeOptions): DmsBro
     },
     dispose(): Promise<void> {
       disposed = true
+      for (const session of allSessions()) {
+        session.awaitingRelogin = false
+      }
       clearIdleTimer()
       return runExclusive(async () => {
-        await teardownSession()
+        await teardownAllSessions()
       })
     },
   }
