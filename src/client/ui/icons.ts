@@ -36,6 +36,7 @@ export {
   Square,
   Table2,
   Trash2,
+  WrapText,
   X,
 } from 'lucide-react'
 

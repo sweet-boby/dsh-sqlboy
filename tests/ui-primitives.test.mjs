@@ -144,6 +144,13 @@ test('SqlCodeEditor renders syntax-highlighted SQL tokens during SSR and placeho
     ariaLabel: 'Change SQL',
   }))
   assert.match(emptyHtml, /dsb-ui-code-editor-placeholder[^>]*>Write SQL here</)
+
+  const insertHtml = renderToStaticMarkup(createElement(SqlCodeEditor, {
+    value: "INSERT INTO t (a, b) VALUES ('x', 1);",
+    ariaLabel: 'Insert SQL',
+  }))
+  assert.match(insertHtml, /class="dsb-insert-hint" data-hint="a" aria-hidden="true"><\/span>/)
+  assert.match(insertHtml, /class="dsb-insert-hint" data-hint="b" aria-hidden="true"><\/span>/)
 })
 
 test('DialogShell, FilterBuilderView, and RecordDialogContent render cleanly without native controls', () => {
@@ -228,4 +235,14 @@ test('dialog body children resist flex shrinking and My Orders list scrolls clea
 
   const tableDialogBodyRule = COMPILED_CSS.match(/\.dsb-table-dialog-body-wrap>\.dsb-table-dialog-body\{[^}]+\}/)?.[0] ?? ''
   assert.match(tableDialogBodyRule, /min-height:0/)
+
+  const hintBeforeRule = COMPILED_CSS.match(/\.dsb-insert-hint(?::before|::before)\{[^}]+\}/)?.[0] ?? ''
+  assert.match(hintBeforeRule, /content:attr\(data-hint\)/)
+
+  const hintedPreRule = COMPILED_CSS.match(/\.dsb-hinted-pre\{[^}]+\}/)?.[0] ?? ''
+  assert.match(hintedPreRule, /white-space:pre/)
+  assert.match(hintedPreRule, /overflow-x:auto/)
+
+  assert.match(COMPILED_CSS, /::-webkit-scrollbar/)
+  assert.match(COMPILED_CSS, /\[data-dsb-panning=true\]/)
 })

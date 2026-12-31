@@ -18,6 +18,7 @@ import type { Root } from 'react-dom/client'
 import { formatCellJson, highlightCellJson } from './cell-json.js'
 import { buildRecordFields, RecordDialog } from './record-dialog.js'
 import { ResultToolbar } from './result-view.js'
+import { attachMouseHorizontalScroll } from './ui/mouse-scroll.js'
 import { fitColumnWidth, isNumericType, looksNumeric } from '../domain/column-fit.js'
 import type { ColumnMeta } from '../domain/column-meta.js'
 import { isDmsConnectionId } from '../domain/dms-target.js'
@@ -161,6 +162,7 @@ export class ResultPanel {
   private readonly filterChips: HTMLElement
   private readonly filterMeta: HTMLElement
   private readonly body: HTMLElement
+  private readonly detachMouseScroll: () => void
   private readonly statsBar: HTMLElement
   private readonly head: Root
   private readonly notice: HTMLElement
@@ -232,6 +234,7 @@ export class ResultPanel {
 
     this.body = document.createElement('div')
     this.body.className = 'dsb-scroll'
+    this.detachMouseScroll = attachMouseHorizontalScroll(this.body)
     this.statsBar = document.createElement('div')
     this.statsBar.className = 'dsb-stats-bar'
     this.statsBar.hidden = true
@@ -387,6 +390,7 @@ export class ResultPanel {
   dispose(): void {
     this.clearCopy()
     this.clearVirtualScroll()
+    this.detachMouseScroll()
     this.element.removeEventListener('keydown', this.onKeyDown)
     window.removeEventListener('pointerup', this.onPointerUp)
     this.popover.dispose()

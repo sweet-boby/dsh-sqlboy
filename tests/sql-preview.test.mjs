@@ -13,3 +13,11 @@ test('DDL highlights SQL tokens without interpreting database text as HTML', () 
   assert.match(markup, /class="tok-string">&#x27;&lt;script&gt;说明&lt;\/script&gt;&#x27;</)
   assert.equal(markup.replace(/<[^>]+>/g, '').replaceAll('&#x27;', "'").replaceAll('&lt;', '<').replaceAll('&gt;', '>'), sql)
 })
+
+test('SqlPreview emits empty inline column hint badges without altering copied text', () => {
+  const sql = "INSERT INTO items (`name`, `count`) VALUES ('book', 3);"
+  const markup = renderToStaticMarkup(createElement(SqlPreview, { sql, insertHints: true }))
+  assert.match(markup, /class="dsb-insert-hint" data-hint="name" aria-hidden="true"><\/span>/)
+  assert.match(markup, /class="dsb-insert-hint" data-hint="count" aria-hidden="true"><\/span>/)
+  assert.equal(markup.replace(/<[^>]+>/g, '').replaceAll('&#x27;', "'"), sql)
+})

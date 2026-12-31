@@ -23,6 +23,7 @@ import {
   TextInput,
   Tooltip,
   TooltipProvider,
+  WrapText,
 } from './ui/index.js'
 
 const TIME_RANGE_LABELS: Record<(typeof SLS_TIME_RANGE_PRESETS)[number], CopyKey> = {
@@ -104,6 +105,7 @@ export interface CardViewProps {
   readonly canCreateOrder?: boolean | undefined
   readonly canListOrders?: boolean | undefined
   readonly activeOrder?: DmsOrderSummary | null | undefined
+  readonly orderDialogOrder?: DmsOrderSummary | null | undefined
   readonly orderOpen?: boolean | undefined
   readonly orderInitialTab?: 'create' | 'mine' | undefined
   readonly orderSeedSql?: string | undefined
@@ -111,7 +113,9 @@ export interface CardViewProps {
   readonly maxStatements?: number | undefined
   readonly lastOrderClassify?: string | null | undefined
   readonly recentOrderUsers?: readonly DmsOrderUser[] | undefined
+  readonly wrapSql?: boolean | undefined
   onShortcut(event: KeyboardEvent): void
+  onToggleWrapSql?(): void
   onRun(): void
   onMode(open: boolean): void
   onRevert(): void
@@ -122,6 +126,7 @@ export interface CardViewProps {
   onMaxRows?(limit: number): void
   onOpenInDbx?(): void
   onOpenOrder?(): void
+  onReopenOrder?(): void
   onOpenOrderList?(): void
   onCloseOrder?(): void
   onRefreshOrder?(): void
@@ -382,6 +387,18 @@ export function CardView({ copy: d, ...p }: CardViewProps) {
           {p.open ? toolbar : null}
           {p.modified ? <span className="dsb-editor-badge">{d.modified}</span> : null}
           <span className="dsb-shortcuts">{d.editorHint}</span>
+          {p.onToggleWrapSql !== undefined ? (
+            <Button
+              variant={p.wrapSql === true ? 'dms-soft' : 'secondary'}
+              size="xs"
+              active={p.wrapSql === true}
+              title={d.wordWrapHint}
+              icon={<WrapText size={11.5} strokeWidth={ICON_STROKE} aria-hidden="true" />}
+              onClick={p.onToggleWrapSql}
+            >
+              {d.wordWrap}
+            </Button>
+          ) : null}
           {p.modified ? (
             <Button variant="ghost" size="xs" onClick={p.onRevert}>{d.revert}</Button>
           ) : null}
@@ -424,8 +441,8 @@ export function CardView({ copy: d, ...p }: CardViewProps) {
                   {d.refreshOrderStatus}
                 </Button>
               ) : null}
-              {p.onOpenOrder !== undefined ? (
-                <Button variant="ghost" size="xs" onClick={p.onOpenOrder}>
+              {p.onReopenOrder !== undefined || p.onOpenOrder !== undefined ? (
+                <Button variant="ghost" size="xs" onClick={p.onReopenOrder ?? p.onOpenOrder}>
                   {d.reopenOrder}
                 </Button>
               ) : null}
@@ -445,7 +462,7 @@ export function CardView({ copy: d, ...p }: CardViewProps) {
           database={p.database}
           seedSql={p.orderSeedSql ?? ''}
           maxStatements={p.maxStatements ?? 20}
-          initialOrder={p.activeOrder ?? null}
+          initialOrder={p.orderDialogOrder !== undefined ? p.orderDialogOrder : (p.activeOrder ?? null)}
           initialTab={p.orderInitialTab ?? 'create'}
           canCreateFromCard={p.canCreateOrder === true}
           lastClassify={p.lastOrderClassify ?? null}

@@ -53,6 +53,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   SearchInput,
   SegmentedControl,
   Select,
@@ -60,6 +61,7 @@ import {
   Spinner,
   SqlCodeEditor,
   TextArea,
+  WrapText,
   X,
   type BadgeTone,
 } from './ui/index.js'
@@ -295,6 +297,7 @@ export interface OrderDialogContentProps {
   readonly copiedSql?: boolean | undefined
   readonly showChecksInDetail?: boolean | undefined
   readonly showLogsInDetail?: boolean | undefined
+  readonly wrapSql?: boolean | undefined
   onTabChange?(tab: OrderDialogTab): void
   onBackToList?(): void
   onListFilterChange?(filter: DmsOrderStatusFilter): void
@@ -326,6 +329,8 @@ export interface OrderDialogContentProps {
   onConfirmClose(): void
   onSubmitApproval(): void
   onCopyOrderId(): void
+  onToggleWrapSql?: (() => void) | undefined
+  onResubmit?: (() => void) | undefined
   onClose(): void
 }
 
@@ -369,6 +374,19 @@ function useOrderDialogParts(p: OrderDialogContentProps) {
   const availableUsers = (p.userQuery.trim().length > 0 ? p.userResults : p.recentUsers)
     .filter(user => !selectedIds.has(user.id))
   const busy = p.busyAction !== null
+  const wrapSql = p.wrapSql === true
+  const wrapToggle = p.onToggleWrapSql !== undefined ? (
+    <Button
+      variant={wrapSql ? 'dms-soft' : 'secondary'}
+      size="xs"
+      active={wrapSql}
+      title={d.wordWrapHint}
+      icon={<WrapText size={11.5} strokeWidth={ICON_STROKE} aria-hidden="true" />}
+      onClick={p.onToggleWrapSql}
+    >
+      {d.wordWrap}
+    </Button>
+  ) : null
   const listFilter: DmsOrderStatusFilter = p.orderListFilter ?? 'ALL'
   const onlyDataChange = p.orderListOnlyDataChange !== false
   const listItems = p.orderList?.items ?? []
@@ -607,6 +625,7 @@ function useOrderDialogParts(p: OrderDialogContentProps) {
                     <Badge tone={sqlTooLarge ? 'danger' : 'neutral'} size="xs" mono>
                       {formatByteSize(sqlBytes)}
                     </Badge>
+                    {wrapToggle}
                     <Button
                       variant={p.showRollback ? 'dms-soft' : 'secondary'}
                       size="xs"
@@ -623,6 +642,7 @@ function useOrderDialogParts(p: OrderDialogContentProps) {
                   value={p.sql}
                   disabled={busy}
                   error={sqlTooLarge}
+                  lineWrapping={wrapSql}
                   ariaLabel={d.orderSql}
                   placeholder="UPDATE table_name SET col = val WHERE id = ...;"
                   minHeight={168}
@@ -638,6 +658,7 @@ function useOrderDialogParts(p: OrderDialogContentProps) {
                     <SqlCodeEditor
                       value={p.rollbackSql}
                       disabled={busy}
+                      lineWrapping={wrapSql}
                       ariaLabel={d.orderRollbackSql}
                       placeholder={d.orderRollbackSql}
                       minHeight={104}
@@ -867,6 +888,7 @@ function useOrderDialogParts(p: OrderDialogContentProps) {
                         <div className="dsb-order-codebox-head">
                           <label className="dsb-ui-label" htmlFor={fieldId + '-revise'}>{d.orderSql}</label>
                           <div className="dsb-order-codebox-meta">
+                            {wrapToggle}
                             <Button variant="ghost" size="xs" disabled={busy} onClick={() => { p.onToggleEditSql(false) }}>
                               {d.orderCloseNo}
                             </Button>
@@ -884,6 +906,7 @@ function useOrderDialogParts(p: OrderDialogContentProps) {
                           id={fieldId + '-revise'}
                           value={p.revisedSql}
                           disabled={busy}
+                          lineWrapping={wrapSql}
                           ariaLabel={d.orderSql}
                           minHeight={168}
                           maxHeight={300}
@@ -1154,22 +1177,26 @@ function useOrderDialogParts(p: OrderDialogContentProps) {
                       <div className="dsb-order-codebox">
                         <div className="dsb-order-codebox-head">
                           <strong className="dsb-ui-label">{d.orderSql}</strong>
-                          {p.onCopyDetailSql !== undefined ? (
-                            <Button
-                              variant="secondary"
-                              size="xs"
-                              icon={p.copiedSql
-                                ? <Check size={11.5} strokeWidth={2.2} aria-hidden="true" />
-                                : <Copy size={11.5} strokeWidth={ICON_STROKE} aria-hidden="true" />}
-                              onClick={() => { p.onCopyDetailSql?.(detailOrder.execSql ?? '') }}
-                            >
-                              {p.copiedSql ? d.copied : d.orderCopySql}
-                            </Button>
-                          ) : null}
+                          <div className="dsb-order-codebox-meta">
+                            {wrapToggle}
+                            {p.onCopyDetailSql !== undefined ? (
+                              <Button
+                                variant="secondary"
+                                size="xs"
+                                icon={p.copiedSql
+                                  ? <Check size={11.5} strokeWidth={2.2} aria-hidden="true" />
+                                  : <Copy size={11.5} strokeWidth={ICON_STROKE} aria-hidden="true" />}
+                                onClick={() => { p.onCopyDetailSql?.(detailOrder.execSql ?? '') }}
+                              >
+                                {p.copiedSql ? d.copied : d.orderCopySql}
+                              </Button>
+                            ) : null}
+                          </div>
                         </div>
                         <SqlCodeEditor
                           value={detailOrder.execSql}
                           readOnly
+                          lineWrapping={wrapSql}
                           ariaLabel={d.orderSql}
                           minHeight={120}
                           maxHeight={260}
@@ -1182,6 +1209,7 @@ function useOrderDialogParts(p: OrderDialogContentProps) {
                             <SqlCodeEditor
                               value={detailOrder.rollbackSql}
                               readOnly
+                              lineWrapping={wrapSql}
                               ariaLabel={d.orderRollbackSqlTitle}
                               minHeight={80}
                               maxHeight={180}
@@ -1325,6 +1353,17 @@ function useOrderDialogParts(p: OrderDialogContentProps) {
             <Button variant="secondary" size="sm" disabled={busy} onClick={p.onRefresh}>
               {d.refreshOrderStatus}
             </Button>
+            {p.order !== null && p.onResubmit !== undefined ? (
+              <Button
+                variant="dms-soft"
+                size="sm"
+                disabled={busy}
+                icon={<RotateCcw size={12.5} strokeWidth={ICON_STROKE} aria-hidden="true" />}
+                onClick={p.onResubmit}
+              >
+                {d.orderResubmit}
+              </Button>
+            ) : null}
             {p.order !== null ? (
               <a className="dsb-order-link" href={p.order.detailUrl} target="_blank" rel="noopener noreferrer">
                 <span>{d.openInDms}</span>
@@ -1419,6 +1458,7 @@ export function OrderDialog(props: OrderDialogProps) {
   const [copiedSql, setCopiedSql] = useState(false)
   const [showChecksInDetail, setShowChecksInDetail] = useState(false)
   const [showLogsInDetail, setShowLogsInDetail] = useState<boolean | undefined>(undefined)
+  const [wrapSql, setWrapSql] = useState(false)
   const copyTimerRef = useRef<number | null>(null)
   const copySqlTimerRef = useRef<number | null>(null)
   const onOrderChangeRef = useRef(props.onOrderChange)
@@ -1427,7 +1467,8 @@ export function OrderDialog(props: OrderDialogProps) {
   const phase = phaseForOrder(order)
   const isProd = isProdEnvType(props.target?.env)
   const connectionName = props.target?.name ?? props.connectionId
-  const canSwitchToCreate = props.canCreateFromCard !== false || order !== null
+  const canResubmit = props.connectionId.trim().length > 0 && props.database.trim().length > 0
+  const canSwitchToCreate = props.canCreateFromCard !== false || order !== null || activeTab === 'create'
 
   const applyOrder = (next: DmsOrderSummary, updateCard = true): void => {
     setOrder(next)
@@ -1784,6 +1825,29 @@ export function OrderDialog(props: OrderDialogProps) {
     }
   }
 
+  const handleResubmit = (): void => {
+    if (order === null || !canResubmit || busyAction !== null) return
+    const nextSql = order.execSql !== null && order.execSql.trim().length > 0 ? order.execSql : props.seedSql
+    const nextRollback = order.rollbackSql ?? ''
+    const nextComment = order.comment.trim().length > 0 ? order.comment.trim() : extractOrderCommentHint(nextSql)
+    const nextRows = order.actualAffectRows ?? order.estimateAffectRows ?? estimateInsertAffectRows(nextSql)
+    setSql(nextSql)
+    setRollbackSql(nextRollback)
+    setShowRollback(nextRollback.trim().length > 0)
+    setComment(nextComment)
+    setEstimateRows(nextRows !== null && nextRows > 0 ? String(nextRows) : '')
+    setRevisedSql(nextSql)
+    setOrder(null)
+    setOpenedFromList(false)
+    setConfirmInfo(null)
+    setEditingSql(false)
+    setConfirmingClose(false)
+    setShowChecksInDetail(false)
+    setShowLogsInDetail(undefined)
+    setError(null)
+    setActiveTab('create')
+  }
+
   const handleCopyOrderId = (): void => {
     if (order === null) return
     void navigator.clipboard?.writeText(String(order.orderId))
@@ -1846,8 +1910,17 @@ export function OrderDialog(props: OrderDialogProps) {
     copiedSql,
     showChecksInDetail,
     showLogsInDetail,
+    wrapSql,
+    onToggleWrapSql: () => { setWrapSql(prev => !prev) },
     onTabChange: tab => {
       setError(null)
+      if (tab === 'create' && activeTab === 'mine' && (openedFromList || phase === 'submitted') && props.canCreateFromCard !== false) {
+        setOrder(null)
+        setOpenedFromList(false)
+        setConfirmInfo(null)
+        setEditingSql(false)
+        setConfirmingClose(false)
+      }
       setActiveTab(tab)
     },
     onBackToList: () => {
@@ -1900,6 +1973,7 @@ export function OrderDialog(props: OrderDialogProps) {
     onConfirmClose: () => { void handleConfirmClose() },
     onSubmitApproval: () => { void handleSubmitApproval() },
     onCopyOrderId: handleCopyOrderId,
+    onResubmit: canResubmit ? handleResubmit : undefined,
     onClose: props.onClose,
   })
 

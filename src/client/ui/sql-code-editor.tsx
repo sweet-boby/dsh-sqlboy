@@ -23,7 +23,9 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { SqlPreview } from '../sql-preview.js'
 import { cn } from './cn.js'
+import { attachMouseHorizontalScroll } from './mouse-scroll.js'
 import { SQL_BASE_THEME_SPEC, SQL_HIGHLIGHT } from './sql-highlight.js'
+import { insertColumnHintsExtension } from './sql-insert-hints-cm.js'
 
 /** Props for {@link SqlCodeEditor}. */
 export interface SqlCodeEditorProps {
@@ -37,6 +39,7 @@ export interface SqlCodeEditorProps {
   readonly minHeight?: number
   readonly maxHeight?: number
   readonly lineWrapping?: boolean
+  readonly insertHints?: boolean
   readonly error?: boolean
   readonly className?: string
   readonly onModEnter?: () => void
@@ -53,7 +56,8 @@ export function SqlCodeEditor({
   readOnly = false,
   minHeight = 140,
   maxHeight = 280,
-  lineWrapping = true,
+  lineWrapping = false,
+  insertHints = true,
   error = false,
   className,
   onModEnter,
@@ -62,6 +66,7 @@ export function SqlCodeEditor({
   const viewRef = useRef<EditorView | null>(null)
   const editableCompRef = useRef<Compartment | null>(null)
   const placeholderCompRef = useRef<Compartment | null>(null)
+  const wrapCompRef = useRef<Compartment | null>(null)
   const syncingRef = useRef(false)
   const onChangeRef = useRef(onChange)
   const onModEnterRef = useRef(onModEnter)
@@ -80,8 +85,10 @@ export function SqlCodeEditor({
     if (!mounted || hostRef.current === null) return
     const editableComp = new Compartment()
     const placeholderComp = new Compartment()
+    const wrapComp = new Compartment()
     editableCompRef.current = editableComp
     placeholderCompRef.current = placeholderComp
+    wrapCompRef.current = wrapComp
 
     const theme = EditorView.theme({
       ...SQL_BASE_THEME_SPEC,
@@ -97,7 +104,7 @@ export function SqlCodeEditor({
         caretColor: 'var(--dsb-dms-accent, #0f766e)',
       },
       '.cm-line': {
-        padding: '0 12px 0 8px',
+        padding: '0 16px 0 8px',
       },
       '.cm-gutters': {
         backgroundColor: 'var(--dsb-surface-subtle, rgba(128,132,142,.05))',
@@ -133,9 +140,10 @@ export function SqlCodeEditor({
       closeBrackets(),
       MySQL.language,
       syntaxHighlighting(SQL_HIGHLIGHT),
+      ...(insertHints ? [insertColumnHintsExtension()] : []),
       theme,
       EditorState.tabSize.of(2),
-      ...(lineWrapping ? [EditorView.lineWrapping] : []),
+      wrapComp.of(lineWrapping ? EditorView.lineWrapping : []),
       editableComp.of([
         EditorState.readOnly.of(locked),
         EditorView.editable.of(!locked),
@@ -169,15 +177,27 @@ export function SqlCodeEditor({
     })
     view.contentDOM.setAttribute('aria-label', ariaLabel)
     if (id !== undefined) view.contentDOM.setAttribute('id', id)
+    const detachMouseScroll = attachMouseHorizontalScroll(view.scrollDOM)
     viewRef.current = view
 
     return () => {
+      detachMouseScroll()
       view.destroy()
       viewRef.current = null
       editableCompRef.current = null
       placeholderCompRef.current = null
+      wrapCompRef.current = null
     }
-  }, [mounted, minHeight, maxHeight, lineWrapping])
+  }, [mounted, minHeight, maxHeight, insertHints])
+
+  useEffect(() => {
+    const view = viewRef.current
+    const comp = wrapCompRef.current
+    if (view === null || comp === null) return
+    view.dispatch({
+      effects: comp.reconfigure(lineWrapping ? EditorView.lineWrapping : []),
+    })
+  }, [lineWrapping])
 
   useEffect(() => {
     const view = viewRef.current
@@ -226,6 +246,7 @@ export function SqlCodeEditor({
       data-error={error ? 'true' : undefined}
       data-disabled={disabled ? 'true' : undefined}
       data-readonly={readOnly ? 'true' : undefined}
+      data-wrap={lineWrapping ? 'true' : undefined}
     >
       {mounted ? (
         <div ref={hostRef} className="dsb-ui-code-editor-host" />
@@ -235,7 +256,7 @@ export function SqlCodeEditor({
           style={{ minHeight: String(minHeight) + 'px', maxHeight: String(maxHeight) + 'px' }}
           aria-label={ariaLabel}
         >
-          <SqlPreview sql={value} />
+          <SqlPreview sql={value} insertHints={insertHints} />
         </div>
       ) : (
         <div

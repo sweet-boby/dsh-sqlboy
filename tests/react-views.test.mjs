@@ -230,6 +230,17 @@ test('card view exposes DMS change order button only when canCreateOrder is true
   assert.match(shownHtml, /https:\/\/dms\.aliyun\.com\/order\/page\/DATA_CORRECT\/detail\/9001/)
   assert.match(shownHtml, /Refresh status/)
   assert.match(shownHtml, /View order/)
+
+  const editWrapHtml = renderToStaticMarkup(createElement(CardView, {
+    copy, open: true, modified: false, label: 'sql', isDms: true,
+    wrapSql: true,
+    connection: 'dms:1001:mysql', database: 'orders',
+    targets: [{ id: 'dms:1001:mysql', name: 'orders-prod', type: 'mysql', host: 'dms-prod.example.test', port: '3306', database: null, source: 'dms', env: 'product' }],
+    databases: ['orders'], chip: copy.dmsProdReadOnly,
+    editorHost: noop, modeButton: noop, resultHost: noop,
+    onToggleWrapSql: noop,
+  }))
+  assert.match(editWrapHtml, />Wrap<\/button>/)
 })
 
 test('OrderDialogContent renders syntax-highlighted SQL editor, custom Select/NumberStepper, precheck, submitted, and mine phases', () => {
@@ -273,8 +284,9 @@ test('OrderDialogContent renders syntax-highlighted SQL editor, custom Select/Nu
     onCopyOrderId: noop, onClose: noop,
   }
 
-  const formHtml = renderToStaticMarkup(createElement(OrderDialogContent, { ...baseProps, phase: 'form' }))
+  const formHtml = renderToStaticMarkup(createElement(OrderDialogContent, { ...baseProps, phase: 'form', onToggleWrapSql: noop }))
   assert.match(formHtml, /role="dialog"/)
+  assert.match(formHtml, />Wrap<\/button>/)
   assert.match(formHtml, /data-tone="prod"[^>]*>PROD<\/span>/)
   assert.match(formHtml, /data-code-editor="sql"/)
   assert.match(formHtml, /class="tok-keyword">INSERT</)
@@ -350,6 +362,15 @@ test('OrderDialogContent renders syntax-highlighted SQL editor, custom Select/Nu
   assert.match(submittedHtml, /Open in DMS/)
   assert.match(submittedHtml, /orders@prod\.example\.test:3306/)
   assert.match(submittedHtml, /class="tok-keyword">INSERT</)
+  assert.doesNotMatch(submittedHtml, />Resubmit</)
+
+  const resubmitHtml = renderToStaticMarkup(createElement(OrderDialogContent, {
+    ...baseProps,
+    phase: 'submitted',
+    order: { ...precheckOrder, statusCode: 'closed', statusDesc: 'Closed', canSubmitApproval: false },
+    onResubmit: noop,
+  }))
+  assert.match(resubmitHtml, />Resubmit</)
 
   const rejectedHtml = renderToStaticMarkup(createElement(OrderDialogContent, {
     ...baseProps,

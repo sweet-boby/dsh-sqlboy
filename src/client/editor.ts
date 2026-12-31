@@ -23,7 +23,7 @@ import {
   bracketMatching, indentOnInput, syntaxHighlighting, syntaxTree,
 } from '@codemirror/language'
 import { keywordCompletionSource, MySQL } from '@codemirror/lang-sql'
-import { EditorState, Prec } from '@codemirror/state'
+import { Compartment, EditorState, Prec } from '@codemirror/state'
 import type { Extension } from '@codemirror/state'
 import {
   drawSelection, EditorView, gutter, GutterMarker, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers,
@@ -38,6 +38,8 @@ import { statementButton } from './statement-buttons.js'
 import type { CatalogTarget, SchemaCatalog } from './catalog.js'
 import type { CopyKey } from './i18n.js'
 import { SQL_BASE_THEME_SPEC, SQL_HIGHLIGHT } from './ui/sql-highlight.js'
+import { attachMouseHorizontalScroll } from './ui/mouse-scroll.js'
+import { insertColumnHintsExtension } from './ui/sql-insert-hints-cm.js'
 
 /** Copy table the widget reads its labels from. */
 type Dictionary = Record<CopyKey, string>
@@ -94,7 +96,7 @@ const THEME = EditorView.theme({
   '.cm-content': { padding: '8px 0 14px', caretColor: 'var(--dsw-alias-brand-primary, #4d6bfe)' },
   '.cm-line': { padding: '0 22px 0 6px' },
   '.cm-gutters': {
-    backgroundColor: 'transparent',
+    backgroundColor: 'var(--dsb-surface, #f6f7f9)',
     border: 'none',
     color: 'var(--dsw-alias-label-tertiary, #80848e)',
     paddingLeft: '8px',
@@ -146,6 +148,9 @@ const THEME = EditorView.theme({
 /** A single editable surface, owned by one card. */
 export class SqlEditor {
   private readonly view: EditorView
+  private readonly wrapComp = new Compartment()
+  private readonly detachMouseScroll: () => void
+  private wrap = false
   private targetRevision = 0
   private seeding = false
 
@@ -165,6 +170,7 @@ export class SqlEditor {
       parent: host,
       state: EditorState.create({ doc: '', extensions: this.extensions() }),
     })
+    this.detachMouseScroll = attachMouseHorizontalScroll(this.view.scrollDOM)
     this.exposeRunGutter()
     this.view.contentDOM.setAttribute('aria-label', dictionary.editorLabel)
   }
@@ -265,8 +271,18 @@ export class SqlEditor {
     closeCompletion(this.view)
   }
 
+  /** Toggle line wrapping vs single-line horizontal scroll without resetting editor state. */
+  setWrap(wrap: boolean): void {
+    if (this.wrap === wrap) return
+    this.wrap = wrap
+    this.view.dispatch({
+      effects: this.wrapComp.reconfigure(wrap ? EditorView.lineWrapping : []),
+    })
+  }
+
   /** Release the CodeMirror view. */
   dispose(): void {
+    this.detachMouseScroll()
     this.view.destroy()
   }
 
@@ -294,7 +310,11 @@ export class SqlEditor {
         override: [(context: CompletionContext) => this.complete(context)],
       }),
       syntaxHighlighting(SQL_HIGHLIGHT),
+      insertColumnHintsExtension({
+        resolveColumns: table => this.schema.catalog.peekColumns(this.schema.target(), table)?.map(column => column.name) ?? null,
+      }),
       THEME,
+      this.wrapComp.of(this.wrap ? EditorView.lineWrapping : []),
       EditorState.tabSize.of(2),
       Prec.highest(keymap.of([
         { key: 'Mod-Enter', run: () => { this.callbacks.onRun(); return true } },

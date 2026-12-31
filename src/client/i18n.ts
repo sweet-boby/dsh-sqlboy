@@ -64,7 +64,7 @@ export type CopyKey =
   | 'orderCloseDraft' | 'orderCloseConfirm' | 'orderCloseYes' | 'orderCloseNo'
   | 'orderApprovalSummary' | 'orderSummaryDbs' | 'orderSummarySqls' | 'orderSummaryRows'
   | 'confirmSubmitApproval' | 'orderSubmitting' | 'orderSubmittedTitle' | 'orderClosedTitle'
-  | 'orderIdLabel' | 'openInDms' | 'refreshOrderStatus' | 'reopenOrder'
+  | 'orderIdLabel' | 'openInDms' | 'refreshOrderStatus' | 'reopenOrder' | 'orderResubmit'
   | 'orderStatusNew' | 'orderStatusApproving' | 'orderStatusClosed' | 'orderStatusFailed' | 'orderStatusSuccess'
   | 'orderCheckPass' | 'orderCheckFail' | 'orderCheckWarn' | 'orderCheckRunning' | 'orderCheckUnknown'
   | 'orderActionFailed' | 'orderSqlTooLarge'
@@ -81,6 +81,7 @@ export type CopyKey =
   | 'orderLogsTitle' | 'orderBasicInfoTitle' | 'orderCommitter'
   | 'orderCreateTime' | 'orderUpdateTime' | 'orderCopySql' | 'orderRollbackSqlTitle'
   | 'orderExpand' | 'orderCollapse' | 'orderStatusDescLabel'
+  | 'wordWrap' | 'wordWrapHint'
 
 const ZH: Record<CopyKey, string> = {
   loadingTargets: '正在加载连接…',
@@ -376,6 +377,7 @@ const ZH: Record<CopyKey, string> = {
   openInDms: '在 DMS 中打开',
   refreshOrderStatus: '刷新状态',
   reopenOrder: '查看工单',
+  orderResubmit: '重新提单',
   orderStatusNew: '草稿',
   orderStatusApproving: '审批中',
   orderStatusClosed: '已关闭',
@@ -433,6 +435,8 @@ const ZH: Record<CopyKey, string> = {
   orderExpand: '展开',
   orderCollapse: '收起',
   orderStatusDescLabel: '状态说明',
+  wordWrap: '自动换行',
+  wordWrapHint: '切换自动换行或横向滚动（Shift + 滚轮 / 中键拖拽可左右滚动）',
   clearSearch: '清空搜索',
 }
 
@@ -730,6 +734,7 @@ const EN: Record<CopyKey, string> = {
   openInDms: 'Open in DMS',
   refreshOrderStatus: 'Refresh status',
   reopenOrder: 'View order',
+  orderResubmit: 'Resubmit',
   orderStatusNew: 'Draft',
   orderStatusApproving: 'Approving',
   orderStatusClosed: 'Closed',
@@ -787,6 +792,8 @@ const EN: Record<CopyKey, string> = {
   orderExpand: 'Expand',
   orderCollapse: 'Collapse',
   orderStatusDescLabel: 'Status detail',
+  wordWrap: 'Wrap',
+  wordWrapHint: 'Toggle line wrap vs horizontal scroll (Shift + wheel or middle-drag to pan)',
   clearSearch: 'Clear search',
 }
 

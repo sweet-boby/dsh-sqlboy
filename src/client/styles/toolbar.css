@@ -603,6 +603,43 @@
     display: none !important;
   }
 
+  .md-code-block[data-dsb-hinted="true"] [data-code-block-content] {
+    display: none !important;
+  }
+
+  .dsb-hinted-block {
+    display: block;
+  }
+
+  .dsb-hinted-pre {
+    font: var(--dsl-code-block-content-font, var(--dsw-font-markdown-code-block, 12px/1.6 var(--dsb-mono)));
+    padding: 6px 22px 20px;
+    margin: 0;
+    overflow-x: auto;
+    white-space: pre;
+    word-break: normal;
+    overflow-wrap: normal;
+    background: var(--dsl-code-block-background, var(--dsb-surface));
+    color: var(--shiki-foreground, var(--dsw-alias-label-primary, var(--dsb-text)));
+    border-bottom-left-radius: var(--dsl-code-block-border-radius, var(--dsw-radius-lg, 12px));
+    border-bottom-right-radius: var(--dsl-code-block-border-radius, var(--dsw-radius-lg, 12px));
+  }
+
+  .md-code-block[data-code-wrap="true"] .dsb-hinted-pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .md-code-block.dsb-has-runs .dsb-hinted-pre {
+    padding-inline-start: var(--dsb-run-inset);
+  }
+
+  .dsb-hinted-pre code {
+    font: inherit;
+    background: none;
+    padding: 0;
+  }
+
   .dsb-edit[data-modified="true"] {
     @apply dsb:inline-flex dsb:items-center dsb:gap-1.5;
   }

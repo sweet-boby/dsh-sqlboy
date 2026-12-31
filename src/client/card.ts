@@ -39,6 +39,7 @@ import { SqlEditor } from './editor.js'
 import { ResultPanel } from './grid.js'
 import type { GridCopy } from './grid.js'
 import { failureDetail, failureHeadline, failureHint } from './i18n.js'
+import { OriginalInsertHints } from './insert-hints-overlay.js'
 import { createDatabasePrefs } from './prefs.js'
 import { readSourceSelection } from './selection.js'
 import { OriginalStatementButtons } from './statement-buttons.js'
@@ -96,10 +97,12 @@ export class SqlCard {
   private databaseError: string | null = null
   private dmsAuthRequired = false
   private activeOrder: DmsOrderSummary | null = null
+  private orderDialogOrder: DmsOrderSummary | null = null
   private orderOpen = false
   private orderInitialTab: 'create' | 'mine' = 'create'
   private orderSeedSql = ''
   private orderRefreshing = false
+  private wrapSql = false
   private maxRows: number
   private readonly rowLimitOptions: readonly number[]
   private timeRange: string
@@ -110,6 +113,7 @@ export class SqlCard {
   private selection: string | null = null
   private selectionBlocked = false
   private readonly originalButtons: OriginalStatementButtons
+  private readonly originalHints: OriginalInsertHints
   private originalRangeCache: { source: string; ranges: ReturnType<typeof statementRanges> } | null = null
   private rangeCache: { source: string; ranges: ReturnType<typeof statementRanges> } | null = null
   /** Edited copy of the block; null until the reader first opens the editor. */
@@ -148,6 +152,7 @@ export class SqlCard {
       },
     })
     this.originalButtons = new OriginalStatementButtons(fence.card, deps.copy.dictionary.runStatement, sql => { if (!this.open) void this.run(sql) })
+    this.originalHints = new OriginalInsertHints(fence.card)
     this.attachToolbar()
     this.attach()
     this.render()
@@ -193,10 +198,11 @@ export class SqlCard {
     const target = this.completionTarget()
     const original = this.fence.code.textContent ?? ''
     const ranges = this.originalRanges(original) ?? []
-    this.originalButtons.update(this.fence.code, original, ranges, !this.canRunStatement())
+    const isSls = this.isSlsTarget()
+    const activeOriginalCode = this.originalHints.update(original, this.open || isSls) ?? this.fence.code
+    this.originalButtons.update(activeOriginalCode, original, ranges, !this.canRunStatement())
     this.editor?.refreshRunButtons()
     const modified = isDraftModified(this.draft, this.sql)
-    const isSls = this.isSlsTarget()
     const isDms = this.isDmsTarget()
     const targetInfo = this.targets.find(item => item.id === this.connection)
     const effective = this.effectiveSql()
@@ -253,6 +259,7 @@ export class SqlCard {
       canCreateOrder,
       canListOrders,
       activeOrder: this.activeOrder,
+      orderDialogOrder: this.orderDialogOrder,
       orderOpen: this.orderOpen,
       orderInitialTab: this.orderInitialTab,
       orderSeedSql: this.orderSeedSql,
@@ -260,6 +267,12 @@ export class SqlCard {
       maxStatements: this.deps.config.maxStatements,
       lastOrderClassify: this.databasePrefs.lastOrderClassify(),
       recentOrderUsers: this.databasePrefs.recentOrderUsers(),
+      wrapSql: this.wrapSql,
+      onToggleWrapSql: () => {
+        this.wrapSql = !this.wrapSql
+        this.editor?.setWrap(this.wrapSql)
+        this.render()
+      },
       onShortcut: this.onShortcut,
       onRun: () => { void this.run() },
       onMode: open => { this.setMode(open) },
@@ -290,12 +303,21 @@ export class SqlCard {
       onOpenOrder: () => {
         this.orderSeedSql = this.selection ?? this.effectiveSql()
         this.orderInitialTab = 'create'
+        this.orderDialogOrder = null
+        this.orderOpen = true
+        this.render()
+      },
+      onReopenOrder: () => {
+        this.orderSeedSql = this.selection ?? this.effectiveSql()
+        this.orderInitialTab = 'create'
+        this.orderDialogOrder = this.activeOrder
         this.orderOpen = true
         this.render()
       },
       onOpenOrderList: () => {
         this.orderSeedSql = this.selection ?? this.effectiveSql()
         this.orderInitialTab = 'mine'
+        this.orderDialogOrder = null
         this.orderOpen = true
         this.render()
       },
@@ -360,6 +382,7 @@ export class SqlCard {
     this.hideBlock(false)
     this.fence.card.removeEventListener('keydown', this.onShortcut)
     this.originalButtons.dispose()
+    this.originalHints.dispose()
     this.editor?.dispose()
     this.react.unmount()
     this.toolbarMount.remove()
@@ -400,10 +423,11 @@ export class SqlCard {
   }
 
   private syncSelection(): boolean {
-    const offsets = this.open ? this.editor?.selection() ?? null : readSourceSelection(this.fence.code)
+    const activeCode = this.originalHints.activeCode ?? this.fence.code
+    const offsets = this.open ? this.editor?.selection() ?? null : readSourceSelection(activeCode)
     let sql: string | null = null
     if (offsets !== null && offsets !== 'cross-fence') {
-      const source = this.open ? this.editor?.text ?? this.sql : this.fence.code.textContent ?? ''
+      const source = this.open ? this.editor?.text ?? this.sql : activeCode.textContent ?? ''
       const ranges = this.open ? this.ranges(source) : this.originalRanges(source)
       const match = ranges === null ? null : statementForSelection(ranges, offsets.from, offsets.to)
       if (match !== null) sql = source.slice(match.from, match.to)
@@ -435,6 +459,7 @@ export class SqlCard {
       }, { catalog: this.deps.catalog, target: () => this.completionTarget() })
       this.draft ??= this.sql
       this.editor.text = this.draft
+      this.editor.setWrap(this.wrapSql)
     }
     this.open = open
     this.syncSelection()
