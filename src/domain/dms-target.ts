@@ -484,7 +484,12 @@ export function parseDmsWsResult(
       columns.length = 0
       columnMeta.length = 0
       for (const meta of frame.columnMetas) {
-        const name = toNonEmptyString(meta.columnLabel) ?? toNonEmptyString(meta.columnName) ?? ''
+        const label = toNonEmptyString(meta.columnLabel)
+        const rawColumnName = toNonEmptyString(meta.columnName)
+        const name = label ?? rawColumnName ?? ''
+        const sourceColumn = label !== null && rawColumnName !== null && label.toLowerCase() !== rawColumnName.toLowerCase()
+          ? rawColumnName
+          : undefined
         columns.push(name)
         columnMeta.push({
           name,
@@ -494,6 +499,7 @@ export function parseDmsWsResult(
           comment: '',
           primaryKey: false,
           table: typeof meta.tableName === 'string' ? meta.tableName : '',
+          ...(sourceColumn !== undefined ? { sourceColumn } : {}),
         })
       }
     } else if (type === 'ROWS' && Array.isArray(frame.rows)) {
@@ -567,6 +573,8 @@ export function parseDmsDescribeRows(result: DmsParsedResult, tableName: string)
   const nullIdx = findColumnIndex(headers, ['null', 'is_nullable'])
   const keyIdx = findColumnIndex(headers, ['key', 'column_key'])
   const defaultIdx = findColumnIndex(headers, ['default', 'column_default'])
+  const extraIdx = findColumnIndex(headers, ['extra'])
+  const collationIdx = findColumnIndex(headers, ['collation'])
   const commentIdx = findColumnIndex(headers, ['comment', 'column_comment'])
 
   const columns: ColumnMeta[] = []
@@ -580,7 +588,14 @@ export function parseDmsDescribeRows(result: DmsParsedResult, tableName: string)
     const nullCell = nullIdx >= 0 ? row[nullIdx] : undefined
     const keyCell = keyIdx >= 0 ? row[keyIdx] : undefined
     const defaultCell = defaultIdx >= 0 ? row[defaultIdx] : undefined
+    const extraCell = extraIdx >= 0 ? row[extraIdx] : undefined
+    const collationCell = collationIdx >= 0 ? row[collationIdx] : undefined
     const commentCell = commentIdx >= 0 ? row[commentIdx] : undefined
+
+    const keyRaw = keyCell !== undefined && !keyCell.isNull ? keyCell.text.trim().toUpperCase() : ''
+    const extraRaw = extraCell !== undefined && !extraCell.isNull ? extraCell.text.trim() : ''
+    const collationRaw = collationCell !== undefined && !collationCell.isNull ? collationCell.text.trim() : ''
+    const collation = collationRaw.length > 0 && collationRaw.toUpperCase() !== 'NULL' ? collationRaw : ''
 
     columns.push({
       name,
@@ -588,8 +603,11 @@ export function parseDmsDescribeRows(result: DmsParsedResult, tableName: string)
       nullable: parseNullableFlag(nullCell),
       defaultValue: defaultCell !== undefined && !defaultCell.isNull ? defaultCell.text : null,
       comment: commentCell !== undefined && !commentCell.isNull ? commentCell.text : '',
-      primaryKey: keyCell !== undefined && !keyCell.isNull && keyCell.text.toUpperCase().includes('PRI'),
+      primaryKey: keyRaw.includes('PRI') || keyRaw === 'YES',
       table: tableName,
+      ...(keyRaw.length > 0 ? { key: keyRaw } : {}),
+      ...(extraRaw.length > 0 ? { extra: extraRaw } : {}),
+      ...(collation.length > 0 ? { collation } : {}),
     })
   }
   return columns

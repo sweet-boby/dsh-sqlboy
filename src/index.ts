@@ -153,7 +153,7 @@ export function apply(ctx: SqlBoyContext, config?: unknown): void {
   })
   const listTargets = new ListTargets(gateway)
   const describeColumns = new DescribeColumns(gateway, {
-    enabled: resolved.columnMetadata,
+    enabled: resolved.columnMetadata || resolved.dms.columnMetadata,
     maxTables: MAX_DESCRIBED_TABLES,
   })
   const describeSchema = new DescribeSchema(gateway, {

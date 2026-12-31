@@ -84,9 +84,9 @@ export class DescribeColumns {
       const described = await this.describe(command, table, signal)
       if (described.failure.length > 0) failures.push(described.failure)
       for (const column of described.columns) {
-        // Two joined tables can share a column name; the first table the
-        // statement named keeps it, and the entry names its table either way.
-        const key = column.name.toLowerCase()
+        // Keep columns from every joined table so table-qualified inline META
+        // entries can resolve their exact table; first table still comes first.
+        const key = column.table.toLowerCase() + '\u0000' + column.name.toLowerCase()
         if (seen.has(key)) continue
         seen.add(key)
         merged.push(column)

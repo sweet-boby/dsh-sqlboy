@@ -38,8 +38,11 @@ import type { DmsBrowserBridge } from './dms-browser-bridge.js'
 /** Cache lifetime for the authorized DMS database catalog (5 minutes). */
 export const DMS_DATABASE_CACHE_TTL_MS = 5 * 60_000
 
-/** Cache lifetime for per-database table listings (10 minutes). */
+/** Cache lifetime for per-database table listings and column metadata (10 minutes). */
 export const DMS_TABLE_CACHE_TTL_MS = 10 * 60_000
+
+/** Maximum number of table column metadata entries cached in memory. */
+const MAX_COLUMN_CACHE_ENTRIES = 500
 
 /** Precheck SQL types permitted when `readOnly` is enabled. */
 export const DMS_READ_ONLY_SQL_TYPES: ReadonlySet<string> = new Set([
@@ -453,16 +456,18 @@ return { ok: false, stage: 'ws', error: 'DMS query retry exhausted' };
 export class DmsSqlGateway implements SqlGateway {
   private dbCache: { readonly entries: readonly DmsDatabaseEntry[]; readonly fetchedAt: number } | null = null
   private readonly tableCache = new Map<string, { readonly tables: readonly TableInfo[]; readonly fetchedAt: number }>()
+  private readonly columnCache = new Map<string, { readonly columns: readonly ColumnMeta[]; readonly fetchedAt: number }>()
 
   /**
    * @param options - browser bridge, safety flags, and query timeout.
    */
   constructor(private readonly options: DmsSqlGatewayOptions) {}
 
-  /** Clear cached database and table catalogs after a confirmed auth failure. */
+  /** Clear cached database, table, and column catalogs after a confirmed auth failure. */
   private invalidateCaches(): void {
     this.dbCache = null
     this.tableCache.clear()
+    this.columnCache.clear()
   }
 
   /**
@@ -740,11 +745,33 @@ export class DmsSqlGateway implements SqlGateway {
   async describeTable(command: DescribeTableCommand, signal: AbortSignal): Promise<ColumnMeta[]> {
     const tableName = command.table.table.trim()
     if (tableName.length === 0) return []
+    const tableLabel = command.table.qualified || tableName
     const dbName = command.table.schema ?? command.database
     const entry = await this.resolveDatabaseEntry(command.connectionId, dbName, signal)
-    const sql = 'DESCRIBE ' + quoteBacktickIdent(tableName)
-    const result = await this.executeOnEntry(entry, sql, 500, signal)
-    return parseDmsDescribeRows(result, tableName)
+    const cacheKey = entry.dbId + '\u0000' + tableName.toLowerCase()
+    const cached = this.columnCache.get(cacheKey)
+    if (cached !== undefined && Date.now() - cached.fetchedAt < DMS_TABLE_CACHE_TTL_MS) {
+      return cached.columns.map(col => ({ ...col, table: tableLabel }))
+    }
+    const quotedTable = quoteBacktickIdent(tableName)
+    let result: Awaited<ReturnType<DmsSqlGateway['executeOnEntry']>>
+    try {
+      result = await this.executeOnEntry(entry, 'SHOW FULL COLUMNS FROM ' + quotedTable, 500, signal)
+    } catch (error) {
+      if (!(error instanceof GatewayError) || error.code !== 'gateway-error') {
+        throw error
+      }
+      result = await this.executeOnEntry(entry, 'DESCRIBE ' + quotedTable, 500, signal)
+    }
+    const columns = parseDmsDescribeRows(result, tableLabel)
+    if (columns.length > 0) {
+      this.columnCache.set(cacheKey, { columns, fetchedAt: Date.now() })
+      if (this.columnCache.size > MAX_COLUMN_CACHE_ENTRIES) {
+        const oldest = this.columnCache.keys().next().value
+        if (oldest !== undefined) this.columnCache.delete(oldest)
+      }
+    }
+    return columns
   }
 
   /**

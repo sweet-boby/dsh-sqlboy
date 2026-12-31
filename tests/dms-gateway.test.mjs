@@ -169,25 +169,27 @@ test('DmsSqlGateway execute parses META/ROWS/EOF, handles describeTable and read
     assert.equal(fnBody.includes('setInfos'), true)
     assert.equal(fnBody.includes("column_truncate: '16384'"), true)
     executedSqls.push(arg.sql)
-    if (arg.sql.startsWith('DESCRIBE ')) {
+    if (arg.sql.startsWith('SHOW FULL COLUMNS FROM ') || arg.sql.startsWith('DESCRIBE ')) {
       return {
         ok: true,
-        precheckRaw: okPrecheck(['DESCRIBE']),
+        precheckRaw: okPrecheck([arg.sql.startsWith('SHOW ') ? 'SHOW' : 'DESCRIBE']),
         frames: [
           {
             type: 'META',
             columnMetas: [
               { columnLabel: 'Field' },
               { columnLabel: 'Type' },
+              { columnLabel: 'Collation' },
               { columnLabel: 'Null' },
               { columnLabel: 'Key' },
               { columnLabel: 'Default' },
+              { columnLabel: 'Extra' },
               { columnLabel: 'Comment' },
             ],
           },
           {
             type: 'ROWS',
-            rows: [['id', 'bigint', 'NO', 'PRI', null, 'PK']],
+            rows: [['id', 'bigint', null, 'NO', 'PRI', null, 'auto_increment', 'PK']],
           },
           { type: 'EOF' },
         ],
@@ -248,8 +250,16 @@ test('DmsSqlGateway execute parses META/ROWS/EOF, handles describeTable and read
     table: { schema: null, table: 'odd`name' },
   }, sig())
   assert.deepEqual(cols, [
-    { name: 'id', type: 'bigint', nullable: false, defaultValue: null, comment: 'PK', primaryKey: true, table: 'odd`name' },
+    { name: 'id', type: 'bigint', nullable: false, defaultValue: null, comment: 'PK', primaryKey: true, table: 'odd`name', key: 'PRI', extra: 'auto_increment' },
   ])
+
+  // Second call hits columnCache without issuing another query.
+  const cachedCols = await gw.describeTable({
+    connectionId: 'dms:inst-prod-1:mysql',
+    database: 'orders_db',
+    table: { schema: 'orders_db', table: 'odd`name', qualified: 'orders_db.odd`name' },
+  }, sig())
+  assert.equal(cachedCols[0].table, 'orders_db.odd`name')
 
   const ddl = await gw.readTableDdl({
     connectionId: 'dms:inst-prod-1:mysql',
@@ -257,8 +267,39 @@ test('DmsSqlGateway execute parses META/ROWS/EOF, handles describeTable and read
     table: { schema: null, table: 'odd`name' },
   }, sig())
   assert.deepEqual(ddl, { text: 'CREATE TABLE `odd``name` (id bigint PRIMARY KEY)', truncated: false })
-  assert.equal(executedSqls[1], 'DESCRIBE `odd``name`')
+  assert.equal(executedSqls[1], 'SHOW FULL COLUMNS FROM `odd``name`')
   assert.equal(executedSqls[2], 'SHOW CREATE TABLE `odd``name`')
+  assert.equal(executedSqls.length, 3)
+})
+
+test('DmsSqlGateway describeTable falls back to DESCRIBE when SHOW FULL COLUMNS fails with gateway-error', async () => {
+  const seen = []
+  const bridge = fakeBridge((fnBody, arg) => {
+    if (fnBody.includes('database/query/min')) return { ok: true, pages: [sampleDbPage()] }
+    seen.push(arg.sql)
+    if (arg.sql.startsWith('SHOW FULL COLUMNS FROM ')) {
+      return { ok: false, stage: 'ws', error: 'syntax not supported' }
+    }
+    return {
+      ok: true,
+      precheckRaw: okPrecheck(['DESCRIBE']),
+      frames: [
+        { type: 'META', columnMetas: [{ columnLabel: 'Field' }, { columnLabel: 'Type' }, { columnLabel: 'Null' }, { columnLabel: 'Key' }] },
+        { type: 'ROWS', rows: [['code', 'varchar(32)', 'NO', 'UNI']] },
+        { type: 'EOF' },
+      ],
+    }
+  })
+  const gw = new DmsSqlGateway({ bridge, readOnly: true, prodOnly: true, queryTimeoutMs: 5000 })
+  const cols = await gw.describeTable({
+    connectionId: 'dms:inst-prod-1:mysql',
+    database: 'orders_db',
+    table: { schema: null, table: 'items', qualified: 'items' },
+  }, sig())
+  assert.deepEqual(seen, ['SHOW FULL COLUMNS FROM `items`', 'DESCRIBE `items`'])
+  assert.deepEqual(cols, [
+    { name: 'code', type: 'varchar(32)', nullable: false, defaultValue: null, comment: '', primaryKey: false, table: 'items', key: 'UNI' },
+  ])
 })
 
 test('DmsSqlGateway surfaces auth-required, permission-denied, missing database, and readOnly rejections', async () => {

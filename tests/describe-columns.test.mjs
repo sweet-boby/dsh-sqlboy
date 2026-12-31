@@ -41,14 +41,15 @@ test('every table the statement names is described, in statement order', async (
   assert.deepEqual(outcome.failures, [])
 })
 
-test('two tables sharing a column name keep the first one named', async () => {
+test('two tables sharing a column name preserve both entries in statement order', async () => {
   const gateway = fakeGateway(command => [column('id', command.table.qualified)])
   const outcome = await new DescribeColumns(gateway, policy).run(
     { sql: 'SELECT * FROM a JOIN b ON a.id = b.id', connectionId: 'c1', database: null },
     signal(),
   )
-  assert.equal(outcome.columns.length, 1)
+  assert.equal(outcome.columns.length, 2)
   assert.equal(outcome.columns[0].table, 'a')
+  assert.equal(outcome.columns[1].table, 'b')
 })
 
 test('a table the catalog cannot answer costs nothing', async () => {

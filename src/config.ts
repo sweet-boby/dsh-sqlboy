@@ -193,7 +193,7 @@ function resolveDmsConfig(raw: unknown): ResolvedDmsConfig {
     cliPath: optionalString(record, 'cliPath', 'config.dms.'),
     readOnly: optionalBoolean(record, 'readOnly', 'config.dms.') ?? true,
     prodOnly: optionalBoolean(record, 'prodOnly', 'config.dms.') ?? false,
-    columnMetadata: optionalBoolean(record, 'columnMetadata', 'config.dms.') ?? false,
+    columnMetadata: optionalBoolean(record, 'columnMetadata', 'config.dms.') ?? true,
     changeOrder: optionalBoolean(record, 'changeOrder', 'config.dms.') ?? false,
     idleTimeoutMs,
     queryTimeoutMs,

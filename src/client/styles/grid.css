@@ -121,6 +121,12 @@
     font-family: var(--dsw-font-family, system-ui);
   }
 
+  .dsb-th-key-uni {
+    background: color-mix(in srgb, var(--dsb-dms-accent) 12%, var(--dsb-base));
+    color: var(--dsb-dms-accent);
+    border-color: color-mix(in srgb, var(--dsb-dms-accent) 28%, transparent);
+  }
+
   .dsb-th-sort {
     @apply dsb:flex-none dsb:font-semibold;
     color: var(--dsb-filter-accent);
@@ -151,7 +157,16 @@
   }
 
   .dsb-th-comment {
-    @apply dsb:italic;
+    color: var(--dsb-secondary);
+    font-style: normal;
+  }
+
+  .dsb-record-meta {
+    margin-top: 2px;
+    font-size: 10px;
+    line-height: 1.35;
+    color: var(--dsb-dim);
+    font-family: var(--dsb-mono);
   }
 
   /* Header funnel filter icon button */
@@ -354,6 +369,30 @@
 
   .dsb-detail-actions {
     @apply dsb:inline-flex dsb:flex-wrap dsb:gap-1;
+  }
+
+  .dsb-detail-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-bottom: 8px;
+    padding: 6px 9px;
+    border-radius: 7px;
+    border: 1px solid var(--dsb-divider);
+    background: var(--dsb-surface-subtle);
+    font-size: 11px;
+    line-height: 1.4;
+  }
+
+  .dsb-detail-meta-spec {
+    font-family: var(--dsb-mono);
+    font-size: 10.5px;
+    color: var(--dsb-dim);
+  }
+
+  .dsb-detail-meta-comment {
+    color: var(--dsb-secondary);
+    overflow-wrap: anywhere;
   }
 
   .dsb-detail-value {

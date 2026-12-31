@@ -472,7 +472,7 @@ export class ResultPanel {
             result.columns,
             this.currentVisibleCols,
             this.currentRows[this.recordRowIndex] ?? [],
-            colName => this.metaFor(colName),
+            (colName, origIndex) => this.metaFor(colName, origIndex),
             (origIndex, text) => this.cellDisplay(origIndex, text),
           ),
           onPrev: () => {
@@ -665,7 +665,7 @@ export class ResultPanel {
     const state = this.view.current
     const filters: PushdownFilter[] = effectiveFilters(state).filter(isFilterEnabled).map(filter => {
       const column = result.columns[filter.index] ?? ''
-      const numeric = this.numericColumn(result, filter.index, this.metaFor(column))
+      const numeric = this.numericColumn(result, filter.index, this.metaFor(column, filter.index))
       return {
         column,
         operator: filter.operator,
@@ -828,7 +828,7 @@ export class ResultPanel {
       title.textContent = `${d.columnsPicker} (${String(result.columns.length - this.view.current.hidden.length)}/${String(result.columns.length)})`
       list.replaceChildren()
       result.columns.forEach((colName, index) => {
-        const meta = this.metaFor(colName)
+        const meta = this.metaFor(colName, index)
         if (needle.length > 0 && !colName.toLowerCase().includes(needle) && !(meta?.comment ?? '').toLowerCase().includes(needle)) {
           return
         }
@@ -844,11 +844,21 @@ export class ResultPanel {
           this.renderBody()
           renderList()
         })
+        const textWrap = document.createElement('span')
+        textWrap.className = 'dsb-col-picker-text'
         const text = document.createElement('span')
         text.className = 'dsb-distinct-label'
         text.textContent = colName
         text.title = meta?.comment ? `${colName} · ${meta.comment}` : colName
-        label.append(cb, text)
+        textWrap.append(text)
+        if (meta?.comment) {
+          const comment = document.createElement('span')
+          comment.className = 'dsb-col-picker-comment'
+          comment.textContent = meta.comment
+          comment.title = meta.comment
+          textWrap.append(comment)
+        }
+        label.append(cb, textWrap)
 
         const pinBtn = document.createElement('button')
         pinBtn.type = 'button'
@@ -988,7 +998,7 @@ export class ResultPanel {
     head.append(corner)
     for (const index of visible) {
       const name = result.columns[index] ?? '?'
-      head.append(buildHeaderCell(name, index, this.metaFor(name), this.headerDeps(index, result, name, pinnedLeft.get(index))))
+      head.append(buildHeaderCell(name, index, this.metaFor(name, index), this.headerDeps(index, result, name, pinnedLeft.get(index))))
     }
     grid.append(head)
 
@@ -1136,7 +1146,7 @@ export class ResultPanel {
       this.setHighlightedText(td, displayed, searchNeedle)
       if (text.length > 0) td.title = displayed === text ? text : `${displayed} (${this.dateFormatter.resolvedOptions().timeZone}) · ${text}`
     }
-    if (!this.view.current.dates.includes(originalIndex) && this.numericColumn(result, originalIndex, this.metaFor(name))) {
+    if (!this.view.current.dates.includes(originalIndex) && this.numericColumn(result, originalIndex, this.metaFor(name, originalIndex))) {
       td.dataset.align = 'right'
     }
 
@@ -1164,7 +1174,7 @@ export class ResultPanel {
       })
     })
     td.addEventListener('dblclick', () => {
-      this.openCell(td, name, isNull ? 'NULL' : text, isNull)
+      this.openCell(td, name, isNull ? 'NULL' : text, isNull, originalIndex)
     })
     td.addEventListener('contextmenu', event => {
       event.preventDefault()
@@ -1308,7 +1318,7 @@ export class ResultPanel {
     const d = this.copy.dictionary
     const isNull = cell === undefined || cell.isNull
     const text = isNull ? '' : cell.text
-    const numeric = this.numericColumn(result, originalIndex, this.metaFor(columnName))
+    const numeric = this.numericColumn(result, originalIndex, this.metaFor(columnName, originalIndex))
     const style = identifierQuoteForEngine(this.tableTarget?.engine)
     const tableName = this.tableTarget?.tables[0] ?? 'table_name'
 
@@ -1406,7 +1416,7 @@ export class ResultPanel {
     addSep()
 
     // Inspection actions
-    addItem(d.inspectCell, () => { this.openCell(anchor, columnName, isNull ? 'NULL' : text, isNull) })
+    addItem(d.inspectCell, () => { this.openCell(anchor, columnName, isNull ? 'NULL' : text, isNull, originalIndex) })
     addItem(d.recordView, () => { this.openRecordView(rowIndex) })
 
     this.popover.open(menu, anchor, { className: 'dsb-pop-ctx' })
@@ -1433,9 +1443,13 @@ export class ResultPanel {
     return [...pinned, ...rest]
   }
 
-  /** Catalog entry for one result column, matched by name. */
-  private metaFor(columnName: string): ColumnMeta | undefined {
+  /** Catalog entry for one result column, preferring the positional match when available. */
+  private metaFor(columnName: string, index?: number): ColumnMeta | undefined {
     const needle = columnName.toLowerCase()
+    if (index !== undefined) {
+      const positional = this.catalog[index]
+      if (positional !== undefined && positional.name.toLowerCase() === needle) return positional
+    }
     return this.catalog.find(entry => entry.name.toLowerCase() === needle)
   }
 
@@ -1477,7 +1491,7 @@ export class ResultPanel {
   private widthFor(result: ResultSet, index: number, name: string): number {
     const known = this.widths.get(index)
     if (known !== undefined) return known
-    const meta = this.infoLines ? this.metaFor(name) : undefined
+    const meta = this.infoLines ? this.metaFor(name, index) : undefined
     const width = fitColumnWidth({
       name,
       type: meta?.type ?? '',
@@ -1548,10 +1562,10 @@ export class ResultPanel {
     const result = this.result
     if (result === null) return
     const name = result.columns[index] ?? ''
-    const numeric = this.numericColumn(result, index, this.metaFor(name))
+    const numeric = this.numericColumn(result, index, this.metaFor(name, index))
     const menu = buildColumnContextMenu({
       columnName: name,
-      meta: this.metaFor(name),
+      meta: this.metaFor(name, index),
       sortRank: this.view.sortRank(index),
       filtered: this.view.isFiltered(index),
       pinned: this.view.isPinned(index),
@@ -1592,7 +1606,7 @@ export class ResultPanel {
         },
         onCopyComment: () => {
           this.popover.close()
-          void this.copyTextValue(this.metaFor(name)?.comment ?? '')
+          void this.copyTextValue(this.metaFor(name, index)?.comment ?? '')
         },
         onCopyValues: () => {
           this.popover.close()
@@ -1625,10 +1639,11 @@ export class ResultPanel {
       .join('\n')
   }
 
-  /** Show one cell's full value. */
-  private openCell(anchor: HTMLElement, column: string, text: string, isNull: boolean): void {
+  /** Show one cell's full value alongside its column metadata. */
+  private openCell(anchor: HTMLElement, column: string, text: string, isNull: boolean, colIndex?: number): void {
     const d = this.copy.dictionary
-    const formatted = isNull ? null : formatCellJson(text, this.metaFor(column)?.type)
+    const meta = this.metaFor(column, colIndex)
+    const formatted = isNull ? null : formatCellJson(text, meta?.type)
     const pane = document.createElement('div')
     pane.className = 'dsb-detail'
     const header = document.createElement('header')
@@ -1669,7 +1684,32 @@ export class ResultPanel {
       })
       actions.prepend(toggle)
     }
-    pane.append(header, value)
+    pane.append(header)
+    if (meta !== undefined && (meta.type.length > 0 || meta.comment.length > 0)) {
+      const metaBar = document.createElement('div')
+      metaBar.className = 'dsb-detail-meta'
+      const parts: string[] = []
+      if (meta.type.length > 0) parts.push(meta.type)
+      if (meta.primaryKey) parts.push('PK')
+      else if (meta.key === 'UNI' || meta.key === 'MUL') parts.push(meta.key)
+      if (meta.nullable !== null) parts.push(meta.nullable ? 'NULL' : 'NOT NULL')
+      if (meta.defaultValue !== null) parts.push('DEFAULT ' + (meta.defaultValue === '' ? "''" : meta.defaultValue))
+      if (meta.extra !== undefined && meta.extra.length > 0) parts.push(meta.extra)
+      if (parts.length > 0) {
+        const spec = document.createElement('div')
+        spec.className = 'dsb-detail-meta-spec'
+        spec.textContent = parts.join(' · ')
+        metaBar.append(spec)
+      }
+      if (meta.comment.length > 0) {
+        const comment = document.createElement('div')
+        comment.className = 'dsb-detail-meta-comment'
+        comment.textContent = meta.comment
+        metaBar.append(comment)
+      }
+      pane.append(metaBar)
+    }
+    pane.append(value)
     this.popover.open(pane, anchor, { className: 'dsb-pop-detail' })
   }
 

@@ -63,7 +63,7 @@ test('dms config defaults to opt-in safe settings and accepts valid overrides', 
   assert.equal(defaults.cliPath, null)
   assert.equal(defaults.readOnly, true)
   assert.equal(defaults.prodOnly, false)
-  assert.equal(defaults.columnMetadata, false)
+  assert.equal(defaults.columnMetadata, true)
   assert.equal(defaults.changeOrder, false)
   assert.equal(defaults.idleTimeoutMs, 900_000)
   assert.equal(defaults.queryTimeoutMs, 60_000)
@@ -76,7 +76,7 @@ test('dms config defaults to opt-in safe settings and accepts valid overrides', 
       cliPath: '/usr/local/bin/ego-browser',
       readOnly: false,
       prodOnly: true,
-      columnMetadata: true,
+      columnMetadata: false,
       changeOrder: true,
       idleTimeoutMs: 300_000,
       queryTimeoutMs: 30_000,
@@ -88,7 +88,7 @@ test('dms config defaults to opt-in safe settings and accepts valid overrides', 
   assert.equal(custom.cliPath, '/usr/local/bin/ego-browser')
   assert.equal(custom.readOnly, false)
   assert.equal(custom.prodOnly, true)
-  assert.equal(custom.columnMetadata, true)
+  assert.equal(custom.columnMetadata, false)
   assert.equal(custom.changeOrder, true)
   assert.equal(custom.idleTimeoutMs, 300_000)
   assert.equal(custom.queryTimeoutMs, 30_000)

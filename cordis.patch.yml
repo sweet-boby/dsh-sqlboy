@@ -29,7 +29,7 @@
           # cliPath: null          # Optional path to ego-browser binary
           readOnly: true
           prodOnly: false
-          columnMetadata: false
+          columnMetadata: true
           changeOrder: false
           idleTimeoutMs: 900000
           queryTimeoutMs: 60000

@@ -144,28 +144,49 @@ export function TableDetails({ copy: d, target }: Props) {
           ) : view === 'columns' ? (
             !payload.columns.ok ? renderError(payload.columns.detail)
               : payload.columns.value.length === 0 ? <p className="dsb-table-dialog-msg">{d.noTableColumns}</p>
-                : (
-                  <table>
-                    <thead>
-                      <tr>
-                        {[d.columnName, d.columnType, d.columnNullable, d.columnPrimary, d.columnDefault, d.columnComment]
-                          .map((label, index) => <th scope="col" key={index}>{label}</th>)}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {payload.columns.value.map(column => (
-                        <tr key={column.name}>
-                          <td><code>{column.name}</code></td>
-                          <td><code>{column.type}</code></td>
-                          <td>{column.nullable === null ? '—' : column.nullable ? d.yes : d.no}</td>
-                          <td>{column.primaryKey ? <Badge tone="warn" size="xs">{d.yes}</Badge> : '—'}</td>
-                          <td>{column.defaultValue ?? '—'}</td>
-                          <td>{column.comment || '—'}</td>
+                : (() => {
+                  const hasExtra = payload.columns.value.some(col => (col.extra ?? '').length > 0)
+                  const headers = [
+                    d.columnName,
+                    d.columnType,
+                    d.columnNullable,
+                    d.columnPrimary,
+                    d.columnDefault,
+                    ...(hasExtra ? [d.columnExtra] : []),
+                    d.columnComment,
+                  ]
+                  return (
+                    <table>
+                      <thead>
+                        <tr>
+                          {headers.map((label, index) => <th scope="col" key={index}>{label}</th>)}
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )
+                      </thead>
+                      <tbody>
+                        {payload.columns.value.map(column => {
+                          const keyBadge = column.primaryKey
+                            ? <Badge tone="warn" size="xs">PK</Badge>
+                            : column.key === 'UNI'
+                              ? <Badge tone="info" size="xs">UNI</Badge>
+                              : column.key === 'MUL'
+                                ? <Badge tone="neutral" size="xs">MUL</Badge>
+                                : '—'
+                          return (
+                            <tr key={column.name}>
+                              <td><code>{column.name}</code></td>
+                              <td><code>{column.type}</code></td>
+                              <td>{column.nullable === null ? '—' : column.nullable ? d.yes : d.no}</td>
+                              <td>{keyBadge}</td>
+                              <td>{column.defaultValue ?? '—'}</td>
+                              {hasExtra ? <td><code>{column.extra || '—'}</code></td> : null}
+                              <td>{column.comment || '—'}</td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  )
+                })()
           ) : (
             !payload.ddl.ok ? renderError(payload.ddl.detail)
               : payload.ddl.value === null ? <p className="dsb-table-dialog-msg">{d.noTableDdl}</p>

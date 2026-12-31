@@ -186,7 +186,7 @@ test('DialogShell, FilterBuilderView, and RecordDialogContent render cleanly wit
     rowIndex: 0,
     totalRows: 3,
     fields: [
-      { columnName: 'id', type: 'bigint', comment: 'PK', isNull: false, rawText: '42', displayText: '42' },
+      { columnName: 'id', type: 'bigint', comment: 'PK comment', primaryKey: true, nullable: false, extra: 'auto_increment', isNull: false, rawText: '42', displayText: '42' },
       { columnName: 'meta', type: 'json', comment: '', isNull: false, rawText: '{"k":1}', displayText: '{"k":1}' },
       { columnName: 'deleted_at', type: 'datetime', comment: '', isNull: true, rawText: '', displayText: 'NULL' },
     ],
@@ -197,6 +197,9 @@ test('DialogShell, FilterBuilderView, and RecordDialogContent render cleanly wit
     onClose: noop,
   }))
   assert.match(record, /role="dialog"/)
+  assert.match(record, />PK</)
+  assert.match(record, /PK comment/)
+  assert.match(record, /auto_increment/)
   assert.match(record, /dsb-json-key/)
   assert.match(record, /dsb-json-number/)
   assert.match(record, /NULL/)

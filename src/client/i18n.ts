@@ -17,6 +17,7 @@ export type CopyKey =
   | 'needsDatabase' | 'unknownTable' | 'raggedRows' | 'truncatedCells'
   | 'runStatement' | 'ambiguousSelection' | 'selection' | 'multiStatementHint' | 'columnInfo' | 'columnMenuTitle' | 'columnName'
   | 'columnType' | 'columnDefault' | 'columnComment' | 'columnNullable' | 'columnPrimary' | 'columnSource'
+  | 'columnExtra' | 'columnUnique' | 'columnIndex'
   | 'yes' | 'no' | 'copyColumnName' | 'copyColumnValues' | 'sortAsc' | 'sortDesc' | 'sortClear'
   | 'filterColumn' | 'filterApply' | 'filterClear' | 'hideColumn' | 'showAllColumns'
   | 'tableDetails' | 'tableStructure' | 'tableDdl' | 'metadataLoading' | 'metadataFailed' | 'metadataHostUnavailable' | 'noTableColumns' | 'noTableDdl' | 'partialTableDdl'
@@ -152,6 +153,9 @@ const ZH: Record<CopyKey, string> = {
   columnDefault: '默认值',
   columnPrimary: '主键',
   columnSource: '来源表',
+  columnExtra: '额外属性',
+  columnUnique: '唯一索引',
+  columnIndex: '索引',
   yes: '是',
   no: '否',
   copyColumnName: '复制列名',
@@ -509,6 +513,9 @@ const EN: Record<CopyKey, string> = {
   columnDefault: 'Default',
   columnPrimary: 'Primary key',
   columnSource: 'Source table',
+  columnExtra: 'Extra',
+  columnUnique: 'Unique',
+  columnIndex: 'Index',
   yes: 'Yes',
   no: 'No',
   copyColumnName: 'Copy column name',

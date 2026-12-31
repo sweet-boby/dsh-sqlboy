@@ -311,7 +311,7 @@ test('parseDmsWsResult converts cells, columnMeta, truncation, and errors accura
   assert.equal(result.truncatedCells, 0)
   assert.deepEqual(result.messages, ['done'])
   assert.deepEqual(result.columnMeta, [
-    { name: 'id', type: 'BIGINT', nullable: false, defaultValue: null, comment: '', primaryKey: false, table: 'users' },
+    { name: 'id', type: 'BIGINT', nullable: false, defaultValue: null, comment: '', primaryKey: false, table: 'users', sourceColumn: 'user_id' },
     { name: 'empty_str', type: 'VARCHAR', nullable: true, defaultValue: null, comment: '', primaryKey: false, table: '' },
     { name: 'missing_val', type: 'VARCHAR', nullable: null, defaultValue: null, comment: '', primaryKey: false, table: '' },
     { name: 'flag', type: 'BOOLEAN', nullable: null, defaultValue: null, comment: '', primaryKey: false, table: '' },
@@ -371,13 +371,14 @@ test('parseDmsWsResult throws DmsQueryError with gateway-error or permission-den
   )
 })
 
-test('parseDmsDescribeRows parses standard DESCRIBE output and ignores unrelated tables', () => {
+test('parseDmsDescribeRows parses full column metadata including key, extra, collation, and StarRocks YES', () => {
   const describeResult = parseDmsWsResult([
     {
       type: 'META',
       columnMetas: [
         { columnLabel: 'Field' },
         { columnLabel: 'Type' },
+        { columnLabel: 'Collation' },
         { columnLabel: 'Null' },
         { columnLabel: 'Key' },
         { columnLabel: 'Default' },
@@ -388,20 +389,29 @@ test('parseDmsDescribeRows parses standard DESCRIBE output and ignores unrelated
     {
       type: 'ROWS',
       rows: [
-        ['id', 'bigint(20)', 'NO', 'PRI', null, 'auto_increment', 'primary key'],
-        ['name', 'varchar(64)', 'YES', '', '', '', null],
-        ['status', 'tinyint(4)', 'NO', 'MUL', '0', '', 'row state'],
-        [null, 'int', 'YES', '', null, '', 'skip'],
+        ['id', 'bigint(20)', null, 'NO', 'PRI', null, 'auto_increment', 'primary key'],
+        ['name', 'varchar(64)', 'utf8mb4_0900_ai_ci', 'YES', 'UNI', '', '', null],
+        ['status', 'tinyint(4)', 'NULL', 'NO', 'MUL', '0', '', 'row state'],
+        ['sr_pk', 'varchar(32)', '', 'NO', 'YES', null, '', 'starrocks pk'],
+        [null, 'int', null, 'YES', '', null, '', 'skip'],
       ],
     },
     { type: 'EOF' },
   ], 500, null)
 
   assert.deepEqual(parseDmsDescribeRows(describeResult, 'users'), [
-    { name: 'id', type: 'bigint(20)', nullable: false, defaultValue: null, comment: 'primary key', primaryKey: true, table: 'users' },
-    { name: 'name', type: 'varchar(64)', nullable: true, defaultValue: '', comment: '', primaryKey: false, table: 'users' },
-    { name: 'status', type: 'tinyint(4)', nullable: false, defaultValue: '0', comment: 'row state', primaryKey: false, table: 'users' },
+    { name: 'id', type: 'bigint(20)', nullable: false, defaultValue: null, comment: 'primary key', primaryKey: true, table: 'users', key: 'PRI', extra: 'auto_increment' },
+    { name: 'name', type: 'varchar(64)', nullable: true, defaultValue: '', comment: '', primaryKey: false, table: 'users', key: 'UNI', collation: 'utf8mb4_0900_ai_ci' },
+    { name: 'status', type: 'tinyint(4)', nullable: false, defaultValue: '0', comment: 'row state', primaryKey: false, table: 'users', key: 'MUL' },
+    { name: 'sr_pk', type: 'varchar(32)', nullable: false, defaultValue: null, comment: 'starrocks pk', primaryKey: true, table: 'users', key: 'YES' },
   ])
+
+  const aliased = parseDmsWsResult([
+    { type: 'META', columnMetas: [{ columnLabel: 'user_name', columnName: 'name', columnTypeName: 'VARCHAR', tableName: 'users' }] },
+    { type: 'ROWS', rows: [['alice']] },
+    { type: 'EOF' },
+  ], 10, null)
+  assert.equal(aliased.columnMeta?.[0]?.sourceColumn, 'name')
 
   const unrelated = parseDmsWsResult([
     { type: 'META', columnMetas: [{ columnLabel: 'count' }] },

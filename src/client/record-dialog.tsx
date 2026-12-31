@@ -27,6 +27,11 @@ export interface RecordFieldItem {
   readonly columnName: string
   readonly type: string
   readonly comment: string
+  readonly primaryKey?: boolean | undefined
+  readonly key?: string | undefined
+  readonly nullable?: boolean | null | undefined
+  readonly defaultValue?: string | null | undefined
+  readonly extra?: string | undefined
   readonly isNull: boolean
   readonly rawText: string
   readonly displayText: string
@@ -128,13 +133,29 @@ function useRecordDialogParts(p: RecordDialogContentProps) {
           <tbody>
             {visible.map(field => {
               const formatted = field.isNull ? null : formatCellJson(field.rawText, field.type)
+              const metaNotes: string[] = []
+              if (field.nullable === false) metaNotes.push('NOT NULL')
+              else if (field.nullable === true) metaNotes.push('NULL')
+              if (field.defaultValue !== undefined && field.defaultValue !== null) {
+                metaNotes.push('DEFAULT ' + (field.defaultValue === '' ? "''" : field.defaultValue))
+              }
+              if (field.extra !== undefined && field.extra.length > 0) metaNotes.push(field.extra)
               return (
                 <tr key={field.columnName}>
                   <td>
-                    <code>{field.columnName}</code>
+                    <div className="dsb-th-top">
+                      <code>{field.columnName}</code>
+                      {field.primaryKey ? <span className="dsb-th-key">PK</span>
+                        : field.key === 'UNI' ? <span className="dsb-th-key dsb-th-key-uni">UNI</span>
+                          : field.key === 'MUL' ? <span className="dsb-th-key">MUL</span>
+                            : null}
+                    </div>
                     {field.comment ? <div className="dsb-th-comment">{field.comment}</div> : null}
                   </td>
-                  <td><code>{field.type || '—'}</code></td>
+                  <td>
+                    <code>{field.type || '—'}</code>
+                    {metaNotes.length > 0 ? <div className="dsb-record-meta">{metaNotes.join(' · ')}</div> : null}
+                  </td>
                   <td className={field.isNull ? 'dsb-null' : 'dsb-record-val'}>
                     {formatted !== null ? renderJsonValue(formatted) : field.displayText}
                   </td>
@@ -225,18 +246,23 @@ export function buildRecordFields(
   columns: readonly string[],
   visibleCols: readonly number[],
   row: readonly ResultCell[],
-  metaFor: (columnName: string) => ColumnMeta | undefined,
+  metaFor: (columnName: string, origIndex: number) => ColumnMeta | undefined,
   formatDisplay: (origIndex: number, text: string) => string,
 ): RecordFieldItem[] {
   return visibleCols.map((origIndex, pos) => {
     const columnName = columns[origIndex] ?? 'column_' + String(origIndex + 1)
-    const meta = metaFor(columnName)
+    const meta = metaFor(columnName, origIndex)
     const cell = row[pos]
     const isNull = cell === undefined || cell.isNull
     return {
       columnName,
       type: meta?.type ?? '',
       comment: meta?.comment ?? '',
+      ...(meta?.primaryKey ? { primaryKey: true } : {}),
+      ...(meta?.key !== undefined ? { key: meta.key } : {}),
+      ...(meta?.nullable !== undefined ? { nullable: meta.nullable } : {}),
+      ...(meta?.defaultValue !== undefined ? { defaultValue: meta.defaultValue } : {}),
+      ...(meta?.extra !== undefined ? { extra: meta.extra } : {}),
       isNull,
       rawText: isNull ? '' : cell.text,
       displayText: isNull ? 'NULL' : formatDisplay(origIndex, cell.text),

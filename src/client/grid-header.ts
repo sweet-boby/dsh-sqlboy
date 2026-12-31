@@ -158,6 +158,12 @@ export function buildHeaderCell(
     key.textContent = 'PK'
     key.title = d.columnPrimary
     top.append(key)
+  } else if (meta !== undefined && meta.key?.toUpperCase() === 'UNI') {
+    const key = document.createElement('span')
+    key.className = 'dsb-th-key dsb-th-key-uni'
+    key.textContent = 'UNI'
+    key.title = d.columnUnique
+    top.append(key)
   }
   if (deps.sortRank !== null) {
     const arrow = document.createElement('span')
@@ -249,11 +255,19 @@ function line(className: string, text: string): HTMLElement {
 /** Hover text for the header: name plus whatever the catalog added. */
 function hoverText(columnName: string, meta: ColumnMeta | undefined, d: Copy): string {
   if (meta === undefined) return columnName + '\n' + d.sortMultiHint
-  const parts = [columnName]
+  const title = meta.sourceColumn && meta.sourceColumn.toLowerCase() !== columnName.toLowerCase()
+    ? `${columnName} ← ${meta.sourceColumn}`
+    : columnName
+  const parts = [title]
   if (meta.type.length > 0) parts.push(meta.type)
+  if (meta.primaryKey) parts.push('PK')
+  else if (meta.key === 'UNI') parts.push('UNI (' + d.columnUnique + ')')
+  else if (meta.key === 'MUL') parts.push('MUL (' + d.columnIndex + ')')
   if (meta.comment.length > 0) parts.push(meta.comment)
   parts.push(d.columnNullable + ': ' + (meta.nullable === null ? '?' : meta.nullable ? d.yes : d.no))
-  parts.push(d.columnSource + ': ' + meta.table)
+  if (meta.defaultValue !== null) parts.push(d.columnDefault + ': ' + (meta.defaultValue === '' ? "''" : meta.defaultValue))
+  if (meta.extra !== undefined && meta.extra.length > 0) parts.push(d.columnExtra + ': ' + meta.extra)
+  if (meta.table.length > 0) parts.push(d.columnSource + ': ' + meta.table)
   return parts.join(' · ') + '\n' + d.sortMultiHint
 }
 
@@ -672,19 +686,29 @@ export function buildColumnContextMenu(options: ColumnContextMenuOptions): HTMLE
   nameRow.className = 'dsb-col-ctx-name-row'
   const nameEl = document.createElement('strong')
   nameEl.className = 'dsb-col-ctx-name'
-  nameEl.textContent = columnName
+  nameEl.textContent = meta?.sourceColumn && meta.sourceColumn.toLowerCase() !== columnName.toLowerCase()
+    ? `${columnName} ← ${meta.sourceColumn}`
+    : columnName
   nameRow.append(nameEl)
   if (meta !== undefined && meta.primaryKey) {
     const pk = document.createElement('span')
     pk.className = 'dsb-th-key'
     pk.textContent = 'PK'
     nameRow.append(pk)
+  } else if (meta !== undefined && (meta.key === 'UNI' || meta.key === 'MUL')) {
+    const badge = document.createElement('span')
+    badge.className = meta.key === 'UNI' ? 'dsb-th-key dsb-th-key-uni' : 'dsb-th-key'
+    badge.textContent = meta.key
+    badge.title = meta.key === 'UNI' ? d.columnUnique : d.columnIndex
+    nameRow.append(badge)
   }
   metaHeader.append(nameRow)
   if (meta !== undefined) {
     const detailParts: string[] = []
     if (meta.type.length > 0) detailParts.push(meta.type)
     if (meta.nullable !== null) detailParts.push(meta.nullable ? 'NULL' : 'NOT NULL')
+    if (meta.defaultValue !== null) detailParts.push('DEFAULT ' + (meta.defaultValue === '' ? "''" : meta.defaultValue))
+    if (meta.extra !== undefined && meta.extra.length > 0) detailParts.push(meta.extra)
     if (meta.table.length > 0) detailParts.push(meta.table)
     if (detailParts.length > 0) {
       const sub = document.createElement('div')

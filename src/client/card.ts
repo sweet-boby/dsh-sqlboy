@@ -18,7 +18,7 @@ import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import { CardView } from './card-view.js'
 import type { CardBannerError } from './card-view.js'
-import type { ColumnMeta } from '../domain/column-meta.js'
+import { mergeColumnMeta, type ColumnMeta } from '../domain/column-meta.js'
 import { isDmsChangeSql } from '../domain/dms-order.js'
 import type { DmsOrderSummary } from '../domain/dms-order.js'
 import { extractDmsDirective, isDmsConnectionId, isProdEnvType } from '../domain/dms-target.js'
@@ -836,13 +836,7 @@ export class SqlCard {
       const payload = await describeColumns({ sql, connectionId, database }, controller.signal)
       if (this.disposed || this.catalog !== controller) return
       if (payload.ok) {
-        if (inlineMeta.length > 0) {
-          const seen = new Set(inlineMeta.map(col => col.name.toLowerCase()))
-          const merged = [...inlineMeta, ...payload.columns.filter(col => !seen.has(col.name.toLowerCase()))]
-          this.panel.setColumnMeta(merged, payload.failures)
-        } else {
-          this.panel.setColumnMeta(payload.columns, payload.failures)
-        }
+        this.panel.setColumnMeta(mergeColumnMeta(inlineMeta, payload.columns), payload.failures)
       } else if (inlineMeta.length === 0) {
         this.panel.setColumnMetaFailure(payload.failure.detail)
       }
